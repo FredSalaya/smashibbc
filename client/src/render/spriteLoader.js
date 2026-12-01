@@ -13,6 +13,15 @@ export class SpriteCache {
     for (const char of roster) {
       this.loadCharacter(char);
     }
+    // Also preload Chakal NPC sheets for Horde mode
+    this.loadCharacter({
+      id: 'chakal',
+      sheets: {
+        move: '/assets/chakal/chakal_sheet.png',
+        attacks: '/assets/chakal/chakal_attacks_sheet.png',
+        hurt: '/assets/chakal/chakal_attacks_sheet.png',
+      },
+    });
   }
 
   loadCharacter(char) {

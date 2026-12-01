@@ -30,6 +30,7 @@ export class RollbackManager {
     inputDelay = 2,
     seed = 1337,
     stocks = 3,
+    gameMode = 'smash',
     stage = DEFAULT_STAGE,
     onSendPacket = null,
   } = {}) {
@@ -38,6 +39,7 @@ export class RollbackManager {
     this.inputDelay = Math.max(0, Math.min(6, inputDelay));
     this.seed = seed >>> 0;
     this.stocks = stocks;
+    this.gameMode = gameMode;
     this.stage = stage;
     this.onSendPacket = onSendPacket;
 
@@ -51,6 +53,7 @@ export class RollbackManager {
       stocks: this.stocks,
       seed: this.seed,
       stage: this.stage,
+      gameMode: this.gameMode,
     });
 
     this.currentFrame = 0;

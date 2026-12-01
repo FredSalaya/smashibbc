@@ -1,4 +1,5 @@
 import {
+  GAME_MODE,
   MATCH_PHASE,
   MAX_SHIELD_HP,
   PLAYER_STATE,
@@ -65,11 +66,21 @@ export class PixelRenderer {
       this.drawFighter(ctx, state.players[i], state.frame, localPlayerId === i, charId);
     }
 
+    if (state.horde && state.horde.npcs.length > 0) {
+      for (const npc of state.horde.npcs) {
+        this.drawHordeNpc(ctx, npc, state.frame);
+      }
+    }
+
     if (debug) {
       this.drawDebugBoxes(ctx, state);
     }
 
     this.drawHud(ctx, state, characterIds);
+
+    if (state.horde) {
+      this.drawHordeOverlay(ctx, state.horde);
+    }
 
     if (debug) {
       this.drawDebugMetrics(ctx, state, metrics);
@@ -402,6 +413,112 @@ export class PixelRenderer {
     ctx.fillText(tagText, cx, tagY);
   }
 
+  drawHordeNpc(ctx, npc, frame) {
+    const cx = Math.round(npc.x);
+    const feetY = Math.round(npc.y);
+
+    if (npc.onGround) {
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.fillRect(cx - 11, feetY - 1, 22, 3);
+    }
+
+    const useAttacksSheet = npc.state === 'attack' || npc.state === 'hitstun';
+    const sheetImg = this.sprites.getSheet('chakal', useAttacksSheet ? 'attacks' : 'move');
+
+    if (sheetImg) {
+      const spec = useAttacksSheet ? STANDARD_SHEET_SPEC.hurt : STANDARD_SHEET_SPEC.move;
+      let row = 0;
+      let col = 0;
+      if (npc.state === 'hitstun') {
+        row = 2;
+        col = Math.min(3, Math.floor(npc.stateFrame / 4) % 4);
+      } else if (npc.state === 'attack') {
+        row = npc.id % 2;
+        col = Math.min(3, Math.floor(npc.attackFrame / 6));
+      } else if (npc.state === 'run') {
+        row = 2;
+        col = Math.floor(frame / 4) % 8;
+      } else {
+        row = 0;
+        col = Math.floor(frame / 7) % 8;
+      }
+
+      const scale = 0.34;
+      const drawW = Math.round(spec.cellW * scale);
+      const drawH = Math.round(spec.cellH * scale);
+      const drawFeetOffset = Math.round(spec.feetY * scale);
+
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.translate(cx, feetY);
+      if (npc.facing < 0) ctx.scale(-1, 1);
+      ctx.drawImage(
+        sheetImg,
+        col * spec.cellW,
+        row * spec.cellH,
+        spec.cellW,
+        spec.cellH,
+        Math.round(-drawW / 2),
+        -drawFeetOffset,
+        drawW,
+        drawH
+      );
+      ctx.restore();
+    } else {
+      ctx.fillStyle = npc.state === 'hitstun' ? '#ffffff' : '#ef4444';
+      ctx.fillRect(cx - 10, feetY - 32, 20, 32);
+    }
+
+    // Compact NPC level + HP bar
+    const barW = 28;
+    const barX = cx - barW / 2;
+    const barY = feetY - 54;
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(barX - 1, barY - 1, barW + 2, 6);
+    ctx.fillStyle = '#ef4444';
+    const fillW = Math.max(0, Math.round(barW * (npc.hp / Math.max(1, npc.maxHp))));
+    ctx.fillRect(barX, barY, fillW, 4);
+
+    ctx.font = 'bold 7px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fca5a5';
+    ctx.fillText(`NV.${npc.level} (${npc.hp}HP)`, cx, barY - 3);
+  }
+
+  drawHordeOverlay(ctx, horde) {
+    // Top-center compact wave counter
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+    ctx.fillRect(STAGE_WIDTH / 2 - 92, 8, 184, 24);
+    ctx.strokeStyle = '#ffd147';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(STAGE_WIDTH / 2 - 91.5, 8.5, 183, 23);
+
+    ctx.font = 'bold 10px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffd147';
+    const remaining = horde.enemiesRemainingToSpawn + horde.npcs.length;
+    ctx.fillText(`HORDA NV.${horde.wave} | RESTAN: ${remaining} | KO: ${horde.totalKills}`, STAGE_WIDTH / 2, 23);
+
+    // Wave-up banner
+    if (horde.bannerFrames > 0) {
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
+      ctx.fillRect(STAGE_WIDTH / 2 - 140, 86, 280, 46);
+      ctx.strokeStyle = '#ffd147';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(STAGE_WIDTH / 2 - 139, 87, 278, 44);
+      ctx.font = 'bold 14px monospace';
+      ctx.fillStyle = '#ffd147';
+      ctx.fillText(`HORDA NIVEL ${horde.wave}`, STAGE_WIDTH / 2, 108);
+      ctx.font = '9px monospace';
+      ctx.fillStyle = '#86efac';
+      ctx.fillText(
+        horde.wave === 1 ? 'NPCs Nivel 1 (1 HP)!' : '¡SUBISTE DE NIVEL! +15 HP  +3 ATK',
+        STAGE_WIDTH / 2,
+        124
+      );
+    }
+  }
+
   drawEffects(ctx, effects) {
     for (const e of effects) {
       const progress = 1 - e.ttl / e.maxTtl;
@@ -497,26 +614,41 @@ export class PixelRenderer {
       ctx.fillStyle = '#e2e8f0';
       ctx.fillText(`${pal.shortName} ${char.name.toUpperCase()}`, x + 14, y + 14);
 
-      // Stocks (pixel hearts/squares)
-      for (let s = 0; s < p.stocks; s++) {
-        ctx.fillStyle = pal.accent;
-        ctx.fillRect(x + 14 + s * 10, y + 22, 7, 7);
-        ctx.fillStyle = pal.primary;
-        ctx.fillRect(x + 15 + s * 10, y + 23, 5, 5);
+      if (state.gameMode === GAME_MODE.HORDE) {
+        // Horde HUD: HP bar + Level + ATK bonus
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(x + 14, y + 20, cardW - 22, 8);
+        ctx.fillStyle = p.hp > p.maxHp * 0.35 ? '#22c55e' : '#ef4444';
+        const hpFill = Math.max(0, Math.round((cardW - 22) * (p.hp / Math.max(1, p.maxHp))));
+        ctx.fillRect(x + 14, y + 20, hpFill, 8);
+
+        ctx.font = 'bold 8px monospace';
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillText(`HP ${p.hp}/${p.maxHp}`, x + 14, y + 38);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#ffd147';
+        ctx.fillText(`NV.${p.level} +${p.attackBonus}ATK`, x + cardW - 8, y + 38);
+      } else {
+        // Smash HUD: Stocks + Shield bar + Damage %
+        for (let s = 0; s < p.stocks; s++) {
+          ctx.fillStyle = pal.accent;
+          ctx.fillRect(x + 14 + s * 10, y + 22, 7, 7);
+          ctx.fillStyle = pal.primary;
+          ctx.fillRect(x + 15 + s * 10, y + 23, 5, 5);
+        }
+
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(x + 14, y + 34, 48, 4);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(x + 14, y + 34, Math.round(48 * (p.shieldHp / MAX_SHIELD_HP)), 4);
+
+        const shakeX = p.state === PLAYER_STATE.HITSTUN ? (state.frame % 2 === 0 ? 1 : -1) : 0;
+        ctx.font = 'bold 18px monospace';
+        ctx.textAlign = 'right';
+        ctx.fillStyle = getDamageColor(p.damage);
+        ctx.fillText(`${Math.round(p.damage)}%`, x + cardW - 8 + shakeX, y + 31);
       }
-
-      // Shield mini-bar
-      ctx.fillStyle = '#1e293b';
-      ctx.fillRect(x + 14, y + 34, 48, 4);
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(x + 14, y + 34, Math.round(48 * (p.shieldHp / MAX_SHIELD_HP)), 4);
-
-      // Damage %
-      const shakeX = p.state === PLAYER_STATE.HITSTUN ? (state.frame % 2 === 0 ? 1 : -1) : 0;
-      ctx.font = 'bold 18px monospace';
-      ctx.textAlign = 'right';
-      ctx.fillStyle = getDamageColor(p.damage);
-      ctx.fillText(`${Math.round(p.damage)}%`, x + cardW - 8 + shakeX, y + 31);
     }
   }
 
@@ -573,8 +705,19 @@ export class PixelRenderer {
       state.winnerId !== null ? getCharacterById(characterIds[state.winnerId]) : null;
 
     ctx.textAlign = 'center';
-    ctx.font = 'bold 20px monospace';
-    ctx.fillStyle = winnerPal ? winnerPal.accent : '#ffffff';
+    ctx.font = 'bold 18px monospace';
+    ctx.fillStyle = winnerPal ? winnerPal.accent : '#ffd147';
+    if (state.gameMode === GAME_MODE.HORDE && state.horde) {
+      ctx.fillText(`FIN DE HORDA — NIVEL ${state.horde.wave}`, STAGE_WIDTH / 2, 150);
+      ctx.font = '10px monospace';
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText(
+        `Enemigos derrotados: ${state.horde.totalKills}  ·  Pulsa R para reiniciar`,
+        STAGE_WIDTH / 2,
+        178
+      );
+      return;
+    }
     ctx.fillText(
       winnerPal && winnerChar
         ? `${winnerPal.shortName} ${winnerChar.name.toUpperCase()} WINS!`

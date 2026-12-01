@@ -48,7 +48,7 @@ export const CHARACTER_ROSTER = Object.freeze([
   }),
   Object.freeze({
     id: 'gatito',
-    name: 'Gatito',
+    name: 'Cherry',
     archetype: 'Rushdown',
     specialty: 'Agilidad Felina',
     hp: 85,

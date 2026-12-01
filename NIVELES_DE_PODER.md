@@ -10,7 +10,7 @@
 | :--- | :--- | :--- | :---: | :---: | :---: | :--- | :--- |
 | **Samy** | Bruiser / Cuerpo a cuerpo pesado | Ukulele & Guitarra | `100` | `1.95` / `3.55` | **21.6** | Alto daño directo con guitarra en todas las direcciones; destruye autos rápido | Sin bloqueo dedicado; tiene que exponerse más de cerca |
 | **Henry** | Zoner / Control y Defensa | Trompeta & Cocina | `100` | `1.95` / `3.55` | **12.2** *(15.2 sin contar defensa)* | Ráfaga de aire con gran alcance y empuje (`kbX 5.4`), bloqueo militar `0 dmg`, proyectil aéreo diagonal | Menor daño bruto por golpe; su ráfaga no desarma autos; suelta la trompeta al ser lanzado |
-| **Gatito** | Rushdown / Movilidad extrema (pequeño) | Agilidad Felina | **`85`** | **`2.24` / `4.08`** *(+15%)* | **11.6** *(14.5 sin contar huida)* | Mitad de estatura (los puñetazos altos `upper` pasan por encima en el suelo), velocidad +15%, huida veloz con invulnerabilidad, salto altísimo (`vz 5.6`) | Menos HP (`85`), daño bajo por golpe, sus ataques en el suelo solo pegan al hitbox inferior (`lower`) |
+| **Cherry** | Rushdown / Movilidad extrema (pequeño) | Agilidad Felina | **`85`** | **`2.24` / `4.08`** *(+15%)* | **11.6** *(14.5 sin contar huida)* | Mitad de estatura (los puñetazos altos `upper` pasan por encima en el suelo), velocidad +15%, huida veloz con invulnerabilidad, salto altísimo (`vz 5.6`) | Menos HP (`85`), daño bajo por golpe, sus ataques en el suelo solo pegan al hitbox inferior (`lower`) |
 
 ---
 
@@ -34,7 +34,7 @@
 | **3** | `A + ↓` | Patada baja | `18` | `28` | `2.8` / `1.5` | `16` / `18` | Inferior | Más rápida que el golpe bajo de Samy, pero menos área y daño |
 | **4** | `A + ↑` | Lanzamiento aéreo de trompeta | `20` | Proyectil diagonal | `3.4` / `1.8` | `22` / `24` | Proyectil | Salta (`vz 4.0`) y arroja la trompeta en diagonal hacia abajo; golpea enemigos y autos |
 
-### Gatito (`assets/gatito/`)
+### Cherry (`assets/gatito/`)
 | Slot | Entrada | Nombre | Daño | Alcance (`reachX`) | Empuje (`kbX` / `kbZ`) | Duración / Cooldown (frames) | Zona | Efecto Especial |
 | :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
 | **0** | `A` | Zarpazo natural | **`10`** | `22` | `1.8` / `0.0` | `12` / `14` | **Inferior** | Muy rápido; al medir la mitad, solo alcanza el tren inferior |

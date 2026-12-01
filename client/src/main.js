@@ -94,11 +94,14 @@ populateCharacterSelect(selectLocalP1, 'samy');
 populateCharacterSelect(selectLocalP2, 'henry');
 populateCharacterSelect(selectOnlineChar, 'samy');
 
-// Default Signaling URL
+// Default Signaling URL (supports Dokploy runtime Environment Settings via /env.js AND build-time Vite env)
 const isHttps = window.location.protocol === 'https:';
 const isLocalhost =
   window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+const runtimeSignalingUrl =
+  (typeof window !== 'undefined' && window.__ENV__ && window.__ENV__.VITE_SIGNALING_URL) || '';
 inputServerUrl.value =
+  runtimeSignalingUrl ||
   import.meta.env.VITE_SIGNALING_URL ||
   (isLocalhost ? 'ws://localhost:8080' : `${isHttps ? 'wss:' : 'ws:'}//${window.location.hostname}`);
 

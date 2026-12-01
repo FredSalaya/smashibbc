@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SMASH IBBC — Pixel Platform Fighter (WebRTC + Rollback)</title>
+    <style>
+      :root {
+        --bg: #090b1a;
+        --panel: #131833;
+        --border: #334155;
+        --text: #e2e8f0;
+        --muted: #94a3b8;
+        --accent: #facc15;
+        --p1: #e63946;
+        --p2: #3a86ff;
+        --ok: #22c55e;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: radial-gradient(circle at top, #181d42 0%, var(--bg) 70%);
+        color: var(--text);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 16px;
+        gap: 12px;
+      }
+
+      header {
+        width: 100%;
+        max-width: 960px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 14px;
+        background: var(--panel);
+        border: 2px solid var(--border);
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 1.05rem;
+        letter-spacing: 0.08em;
+        color: var(--accent);
+      }
+
+      .toolbar {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+
+      button,
+      input,
+      select {
+        font-family: inherit;
+        font-size: 0.82rem;
+        color: var(--text);
+        background: #0f172a;
+        border: 2px solid var(--border);
+        padding: 6px 10px;
+      }
+
+      button {
+        cursor: pointer;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        transition: border-color 0.12s, background 0.12s;
+      }
+
+      button:hover:not(:disabled) {
+        border-color: var(--accent);
+        background: #1e293b;
+      }
+
+      button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      button.primary {
+        border-color: var(--accent);
+        color: #090b1a;
+        background: var(--accent);
+      }
+
+      button.primary:hover:not(:disabled) {
+        background: #fde047;
+      }
+
+      button.active-toggle {
+        border-color: var(--ok);
+        color: #86efac;
+      }
+
+      .stage-shell {
+        position: relative;
+        width: 100%;
+        max-width: 960px;
+        aspect-ratio: 16 / 9;
+        background: #050712;
+        border: 3px solid var(--border);
+        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+        overflow: hidden;
+      }
+
+      canvas#game-canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+        image-rendering: pixelated;
+        image-rendering: crisp-edges;
+      }
+
+      .lobby-overlay {
+        position: absolute;
+        inset: 0;
+        background: rgba(9, 11, 26, 0.88);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+      }
+
+      .lobby-overlay.hidden {
+        display: none;
+      }
+
+      .lobby-card {
+        width: 100%;
+        max-width: 660px;
+        background: var(--panel);
+        border: 2px solid var(--accent);
+        padding: 18px;
+        display: grid;
+        gap: 14px;
+      }
+
+      .lobby-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 14px;
+      }
+
+      .panel-box {
+        background: #0c1026;
+        border: 1px solid var(--border);
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .panel-box h2 {
+        margin: 0;
+        font-size: 0.9rem;
+        color: var(--accent);
+      }
+
+      .row {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+
+      .row input {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .status-line {
+        font-size: 0.8rem;
+        color: #93c5fd;
+        min-height: 1.2em;
+      }
+
+      .status-line.error {
+        color: #fca5a5;
+      }
+
+      .room-code-badge {
+        display: inline-block;
+        padding: 4px 10px;
+        background: #1e293b;
+        border: 2px dashed var(--accent);
+        color: var(--accent);
+        font-size: 1.1rem;
+        font-weight: 800;
+        letter-spacing: 0.2em;
+      }
+
+      .controls-bar {
+        width: 100%;
+        max-width: 960px;
+        background: var(--panel);
+        border: 2px solid var(--border);
+        padding: 10px 14px;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+        gap: 10px;
+        font-size: 0.78rem;
+        color: var(--muted);
+      }
+
+      .controls-bar strong.p1 {
+        color: var(--p1);
+      }
+      .controls-bar strong.p2 {
+        color: var(--p2);
+      }
+      .kbd {
+        color: var(--text);
+        background: #1e293b;
+        padding: 1px 4px;
+        border: 1px solid #475569;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>SMASH IBBC // 60HZ ROLLBACK FIGHTER</h1>
+      <div class="toolbar">
+        <button id="btn-debug" title="Toggle Hitboxes, Hurtboxes & Netcode Metrics (F3)">
+          Debug [F3]
+        </button>
+        <button id="btn-rematch" title="Restart match (R)" disabled>Rematch [R]</button>
+        <button id="btn-lobby">Lobby</button>
+      </div>
+    </header>
+
+    <main class="stage-shell">
+      <canvas id="game-canvas" width="640" height="360"></canvas>
+
+      <section id="lobby-overlay" class="lobby-overlay">
+        <div class="lobby-card">
+          <div class="lobby-grid">
+            <div class="panel-box">
+              <h2>1. Local 1v1 (Offline)</h2>
+              <p style="margin: 0; font-size: 0.78rem; color: var(--muted)">
+                Motor determinista a 60 Hz en un solo teclado. Elige personajes y prueba físicas, hitboxes y knockback.
+              </p>
+              <div class="row">
+                <label style="font-size: 0.75rem; color: var(--muted); flex: 1">
+                  P1 Personaje
+                  <select id="select-local-p1" style="width: 100%; margin-top: 4px"></select>
+                </label>
+                <label style="font-size: 0.75rem; color: var(--muted); flex: 1">
+                  P2 Personaje
+                  <select id="select-local-p2" style="width: 100%; margin-top: 4px"></select>
+                </label>
+              </div>
+              <button id="btn-start-local" class="primary">Play Local 1v1</button>
+            </div>
+
+            <div class="panel-box">
+              <h2>2. Online 1v1 (WebRTC + Rollback)</h2>
+              <label style="font-size: 0.75rem; color: var(--muted)">
+                Signaling Server (WS / WSS)
+                <input id="input-server-url" type="text" style="width: 100%; margin-top: 4px" />
+              </label>
+
+              <div class="row">
+                <label style="font-size: 0.75rem; color: var(--muted); flex: 1">
+                  Tu Personaje
+                  <select id="select-online-char" style="width: 100%; margin-top: 4px"></select>
+                </label>
+                <label style="font-size: 0.75rem; color: var(--muted); flex: 1">
+                  Input Delay
+                  <select id="select-input-delay" style="width: 100%; margin-top: 4px">
+                    <option value="1">1 frame (16.7ms)</option>
+                    <option value="2" selected>2 frames (33.3ms)</option>
+                    <option value="3">3 frames (50.0ms)</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="row">
+                <button id="btn-create-room" class="primary" style="flex: 1">Create Room</button>
+              </div>
+
+              <div class="row">
+                <input
+                  id="input-room-code"
+                  type="text"
+                  maxlength="6"
+                  placeholder="ROOM CODE (e.g. ABCD)"
+                  style="text-transform: uppercase"
+                />
+                <button id="btn-join-room">Join</button>
+              </div>
+
+              <div id="room-code-display" style="display: none">
+                Code: <span id="room-code-value" class="room-code-badge">----</span>
+              </div>
+              <div id="lobby-status" class="status-line">Ready to play.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="controls-bar">
+      <div>
+        <strong class="p1">P1 (Local &amp; Online):</strong>
+        Move <span class="kbd">A</span>/<span class="kbd">D</span> · Up/Down
+        <span class="kbd">W</span>/<span class="kbd">S</span> · Jump
+        <span class="kbd">Space</span> · Light <span class="kbd">F</span> · Heavy
+        <span class="kbd">G</span> · Shield/Dodge <span class="kbd">H</span>
+      </div>
+      <div>
+        <strong class="p2">P2 (Local 1v1):</strong>
+        Move <span class="kbd">←</span>/<span class="kbd">→</span> · Up/Down
+        <span class="kbd">↑</span>/<span class="kbd">↓</span> · Jump
+        <span class="kbd">Enter</span> · Light <span class="kbd">J</span> · Heavy
+        <span class="kbd">K</span> · Shield/Dodge <span class="kbd">L</span>
+      </div>
+    </footer>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

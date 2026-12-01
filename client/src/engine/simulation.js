@@ -1,0 +1,580 @@
+import {
+  AIR_ACCEL,
+  AIR_DRAG,
+  AIR_MAX_SPEED,
+  DODGE_COOLDOWN_FRAMES,
+  DODGE_DURATION_FRAMES,
+  DODGE_INVULN_END,
+  DODGE_INVULN_START,
+  DODGE_SPEED,
+  DOUBLE_JUMP_VELOCITY,
+  DROP_THROUGH_FRAMES,
+  FAST_FALL_SPEED,
+  GRAVITY,
+  GROUND_ACCEL,
+  GROUND_FRICTION,
+  GROUND_MAX_SPEED,
+  HITSTUN_AIR_DRAG,
+  HITSTUN_GRAVITY_MULT,
+  HITSTUN_KNOCKBACK_MULT,
+  JUMP_VELOCITY,
+  MATCH_PHASE,
+  MAX_DAMAGE,
+  MAX_FALL_SPEED,
+  MAX_JUMPS,
+  MAX_SHIELD_HP,
+  PLAYER_STATE,
+  RESPAWN_FRAMES,
+  RESPAWN_INVULN_FRAMES,
+  SHIELD_BREAK_STUN_FRAMES,
+  SHIELD_DAMAGE_MULT,
+  SHIELD_DRAIN_PER_FRAME,
+  SHIELD_KNOCKBACK_MULT,
+  SHIELD_REGEN_PER_FRAME,
+} from './constants.js';
+import {
+  INPUT_DOWN,
+  INPUT_HEAVY,
+  INPUT_JUMP,
+  INPUT_LEFT,
+  INPUT_LIGHT,
+  INPUT_NONE,
+  INPUT_RIGHT,
+  INPUT_SHIELD,
+  INPUT_UP,
+  isHeld,
+  isJustPressed,
+} from './inputs.js';
+import { ATTACKS, getAttackTotalFrames } from './attacks.js';
+import { DEFAULT_STAGE } from './stage.js';
+import { cloneState, getPlayerActiveHitbox, getPlayerHurtbox } from './state.js';
+
+function rectsOverlap(a, b) {
+  return (
+    a.x < b.x + b.width &&
+    a.x + a.width > b.x &&
+    a.y < b.y + b.height &&
+    a.y + a.height > b.y
+  );
+}
+
+function approachZero(val, amount) {
+  if (val > amount) return val - amount;
+  if (val < -amount) return val + amount;
+  return 0;
+}
+
+function clamp(val, min, max) {
+  if (val < min) return min;
+  if (val > max) return max;
+  return val;
+}
+
+/**
+ * Pure deterministic step function:
+ * Advances a GameState by exactly 1 frame (1/60s) without mutating the input state.
+ * @param {object} state - Current GameState
+ * @param {number[]} inputs - Array of input bitmasks indexed by playerId
+ * @param {object} [stage=DEFAULT_STAGE]
+ * @returns {object} Next GameState
+ */
+export function step(state, inputs, stage = DEFAULT_STAGE) {
+  const next = cloneState(state);
+  stepInPlace(next, inputs, stage);
+  return next;
+}
+
+/**
+ * Deterministic in-place step function (used internally after cloning or inside rollback re-sim).
+ */
+export function stepInPlace(state, inputs, stage = DEFAULT_STAGE) {
+  state.frame += 1;
+
+  // Tick visual effects even during hitlag
+  for (let i = state.effects.length - 1; i >= 0; i--) {
+    state.effects[i].ttl -= 1;
+    if (state.effects[i].ttl <= 0) {
+      state.effects.splice(i, 1);
+    }
+  }
+
+  if (state.phase === MATCH_PHASE.FINISHED) {
+    return state;
+  }
+
+  // Hitlag freeze frames (impact feel)
+  if (state.hitlagFrames > 0) {
+    state.hitlagFrames -= 1;
+    // Still update prevButtons so edge triggers don't misfire after hitlag
+    for (let i = 0; i < state.players.length; i++) {
+      state.players[i].prevButtons = inputs[i] ?? INPUT_NONE;
+    }
+    return state;
+  }
+
+  // 1. Update each player's timers, state transitions, and movement
+  for (let i = 0; i < state.players.length; i++) {
+    const p = state.players[i];
+    const btn = (inputs[i] ?? INPUT_NONE) & 0xff;
+    updatePlayer(p, btn, stage);
+  }
+
+  // 2. Resolve hitbox vs hurtbox collisions across all active players
+  resolveCombat(state);
+
+  // 3. Check blast zone KOs and victory conditions
+  resolveBlastZones(state, stage);
+
+  // 4. Persist prevButtons for next frame's rising-edge detection
+  for (let i = 0; i < state.players.length; i++) {
+    state.players[i].prevButtons = (inputs[i] ?? INPUT_NONE) & 0xff;
+  }
+
+  return state;
+}
+
+function updatePlayer(p, btn, stage) {
+  if (p.state === PLAYER_STATE.ELIMINATED) {
+    return;
+  }
+
+  p.stateFrame += 1;
+
+  if (p.dropThroughFrames > 0) p.dropThroughFrames -= 1;
+  if (p.dodgeCooldown > 0) p.dodgeCooldown -= 1;
+  if (p.invulnFrames > 0 && p.state !== PLAYER_STATE.DODGE) {
+    p.invulnFrames -= 1;
+  }
+
+  // Handle respawn countdown
+  if (p.state === PLAYER_STATE.RESPAWN) {
+    p.respawnFrames -= 1;
+    p.x = stage.respawnPoint.x;
+    p.y = stage.respawnPoint.y;
+    p.vx = 0;
+    p.vy = 0;
+    if (p.respawnFrames <= 0) {
+      p.state = PLAYER_STATE.FALL;
+      p.stateFrame = 0;
+      p.invulnFrames = RESPAWN_INVULN_FRAMES;
+      p.jumpsRemaining = MAX_JUMPS;
+    }
+    return;
+  }
+
+  // Regenerate shield when not shielding
+  if (p.state !== PLAYER_STATE.SHIELD && p.shieldHp < MAX_SHIELD_HP) {
+    p.shieldHp = Math.min(MAX_SHIELD_HP, p.shieldHp + SHIELD_REGEN_PER_FRAME);
+  }
+
+  const moveDir = (isHeld(btn, INPUT_RIGHT) ? 1 : 0) - (isHeld(btn, INPUT_LEFT) ? 1 : 0);
+  const jumpPressed = isJustPressed(btn, p.prevButtons, INPUT_JUMP);
+  const lightPressed = isJustPressed(btn, p.prevButtons, INPUT_LIGHT);
+  const heavyPressed = isJustPressed(btn, p.prevButtons, INPUT_HEAVY);
+  const shieldHeld = isHeld(btn, INPUT_SHIELD);
+  const shieldPressed = isJustPressed(btn, p.prevButtons, INPUT_SHIELD);
+  const downHeld = isHeld(btn, INPUT_DOWN);
+  const downPressed = isJustPressed(btn, p.prevButtons, INPUT_DOWN);
+  const upHeld = isHeld(btn, INPUT_UP);
+
+  // State-specific behavior
+  if (p.state === PLAYER_STATE.HITSTUN) {
+    p.hitstunFrames -= 1;
+    // Slight directional influence (DI) during hitstun
+    p.vx += moveDir * 0.08;
+    p.vx = approachZero(p.vx, HITSTUN_AIR_DRAG);
+    p.vy = Math.min(MAX_FALL_SPEED * 1.4, p.vy + GRAVITY * HITSTUN_GRAVITY_MULT);
+
+    if (p.hitstunFrames <= 0) {
+      p.state = p.onGround ? PLAYER_STATE.IDLE : PLAYER_STATE.FALL;
+      p.stateFrame = 0;
+    }
+  } else if (p.state === PLAYER_STATE.SHIELD_BREAK) {
+    p.hitstunFrames -= 1;
+    p.vx = approachZero(p.vx, GROUND_FRICTION * 0.7);
+    p.vy = Math.min(MAX_FALL_SPEED, p.vy + GRAVITY);
+    if (p.hitstunFrames <= 0) {
+      p.shieldHp = MAX_SHIELD_HP * 0.5;
+      p.state = p.onGround ? PLAYER_STATE.IDLE : PLAYER_STATE.FALL;
+      p.stateFrame = 0;
+    }
+  } else if (p.state === PLAYER_STATE.DODGE) {
+    p.dodgeFrames += 1;
+    const inInvuln =
+      p.dodgeFrames >= DODGE_INVULN_START && p.dodgeFrames <= DODGE_INVULN_END;
+    p.invulnFrames = inInvuln ? 1 : 0;
+
+    if (p.dodgeFrames <= DODGE_INVULN_END) {
+      p.vx = p.dodgeDirX * DODGE_SPEED;
+      p.vy = p.dodgeDirY * DODGE_SPEED * 0.65;
+    } else {
+      p.vx = approachZero(p.vx, 0.45);
+      p.vy = Math.min(MAX_FALL_SPEED, p.vy + GRAVITY * 0.8);
+    }
+
+    if (p.dodgeFrames >= DODGE_DURATION_FRAMES) {
+      p.invulnFrames = 0;
+      p.dodgeFrames = 0;
+      p.state = p.onGround ? PLAYER_STATE.IDLE : PLAYER_STATE.FALL;
+      p.stateFrame = 0;
+    }
+  } else if (p.state === PLAYER_STATE.ATTACK) {
+    const attack = ATTACKS[p.attackId];
+    p.attackFrame += 1;
+
+    if (p.onGround) {
+      p.vx = approachZero(p.vx, GROUND_FRICTION * 0.9);
+    } else {
+      // Mild air drift during aerial attacks
+      if (moveDir !== 0) {
+        p.vx = clamp(p.vx + moveDir * AIR_ACCEL * 0.5, -AIR_MAX_SPEED, AIR_MAX_SPEED);
+      } else {
+        p.vx = approachZero(p.vx, AIR_DRAG);
+      }
+      p.vy = Math.min(MAX_FALL_SPEED, p.vy + GRAVITY);
+    }
+
+    if (!attack || p.attackFrame >= getAttackTotalFrames(attack)) {
+      p.attackId = null;
+      p.attackFrame = 0;
+      p.hitTargets = [];
+      p.state = p.onGround ? PLAYER_STATE.IDLE : PLAYER_STATE.FALL;
+      p.stateFrame = 0;
+    }
+  } else if (p.state === PLAYER_STATE.SHIELD) {
+    p.vx = approachZero(p.vx, GROUND_FRICTION * 1.2);
+    p.vy = Math.min(MAX_FALL_SPEED, p.vy + GRAVITY);
+    p.shieldHp -= SHIELD_DRAIN_PER_FRAME;
+
+    if (p.shieldHp <= 0) {
+      p.shieldHp = 0;
+      p.state = PLAYER_STATE.SHIELD_BREAK;
+      p.stateFrame = 0;
+      p.hitstunFrames = SHIELD_BREAK_STUN_FRAMES;
+      p.vy = -5.5;
+    } else if (moveDir !== 0 && p.dodgeCooldown === 0) {
+      startDodge(p, moveDir, 0);
+    } else if (!shieldHeld || !p.onGround) {
+      p.state = p.onGround ? PLAYER_STATE.IDLE : PLAYER_STATE.FALL;
+      p.stateFrame = 0;
+    }
+  } else {
+    // Actionable states: IDLE, RUN, CROUCH, JUMP, FALL
+
+    // 1. Check attacks
+    if (heavyPressed) {
+      startAttack(p, selectAttackId(p, true, upHeld));
+    } else if (lightPressed) {
+      startAttack(p, selectAttackId(p, false, upHeld));
+    } else if (shieldPressed && !p.onGround && p.dodgeCooldown === 0) {
+      // Air dodge
+      startDodge(p, moveDir, downHeld ? 0.5 : upHeld ? -0.5 : 0);
+    } else if (shieldHeld && p.onGround && p.shieldHp > 10) {
+      if (moveDir !== 0 && shieldPressed && p.dodgeCooldown === 0) {
+        startDodge(p, moveDir, 0);
+      } else {
+        p.state = PLAYER_STATE.SHIELD;
+        p.stateFrame = 0;
+      }
+    } else {
+      // 2. Drop through semi-solid platform
+      if (p.onGround && downPressed) {
+        p.dropThroughFrames = DROP_THROUGH_FRAMES;
+      }
+
+      // 3. Jump & Double Jump
+      if (jumpPressed && p.jumpsRemaining > 0) {
+        const isFirstJump = p.onGround || p.jumpsRemaining === MAX_JUMPS;
+        p.vy = isFirstJump ? JUMP_VELOCITY : DOUBLE_JUMP_VELOCITY;
+        p.jumpsRemaining -= 1;
+        p.onGround = false;
+        p.isFastFalling = false;
+        p.state = PLAYER_STATE.JUMP;
+        p.stateFrame = 0;
+      }
+
+      // 4. Horizontal movement
+      if (p.onGround) {
+        if (downHeld && moveDir === 0) {
+          p.vx = approachZero(p.vx, GROUND_FRICTION * 1.3);
+          p.state = PLAYER_STATE.CROUCH;
+        } else if (moveDir !== 0) {
+          p.facing = moveDir;
+          p.vx = clamp(p.vx + moveDir * GROUND_ACCEL, -GROUND_MAX_SPEED, GROUND_MAX_SPEED);
+          p.state = PLAYER_STATE.RUN;
+        } else {
+          p.vx = approachZero(p.vx, GROUND_FRICTION);
+          p.state = PLAYER_STATE.IDLE;
+        }
+      } else {
+        if (moveDir !== 0) {
+          p.facing = moveDir;
+          p.vx = clamp(p.vx + moveDir * AIR_ACCEL, -AIR_MAX_SPEED, AIR_MAX_SPEED);
+        } else {
+          p.vx = approachZero(p.vx, AIR_DRAG);
+        }
+
+        // Fast-fall when descending and pressing DOWN
+        if (downHeld && p.vy > 0.5) {
+          p.isFastFalling = true;
+        }
+        const maxFall = p.isFastFalling ? FAST_FALL_SPEED : MAX_FALL_SPEED;
+        p.vy = Math.min(maxFall, p.vy + GRAVITY * (p.isFastFalling ? 1.55 : 1));
+        p.state = p.vy < 0 ? PLAYER_STATE.JUMP : PLAYER_STATE.FALL;
+      }
+    }
+  }
+
+  // Integrate position and resolve stage platform collisions
+  const prevY = p.y;
+  p.x += p.vx;
+  p.y += p.vy;
+
+  resolveStageCollisions(p, prevY, stage);
+}
+
+function selectAttackId(p, isHeavy, upHeld) {
+  if (!p.onGround) {
+    return isHeavy ? 'heavy_air' : 'light_air';
+  }
+  if (upHeld) {
+    return isHeavy ? 'heavy_up' : 'light_up';
+  }
+  return isHeavy ? 'heavy_forward' : 'light_neutral';
+}
+
+function startAttack(p, attackId) {
+  p.state = PLAYER_STATE.ATTACK;
+  p.stateFrame = 0;
+  p.attackId = attackId;
+  p.attackFrame = 0;
+  p.hitTargets = [];
+}
+
+function startDodge(p, dirX, dirY) {
+  p.state = PLAYER_STATE.DODGE;
+  p.stateFrame = 0;
+  p.dodgeFrames = 0;
+  p.dodgeCooldown = DODGE_COOLDOWN_FRAMES;
+  p.dodgeDirX = dirX;
+  p.dodgeDirY = dirY;
+  p.isFastFalling = false;
+  if (dirX !== 0) {
+    p.facing = dirX > 0 ? 1 : -1;
+  }
+}
+
+function resolveStageCollisions(p, prevY, stage) {
+  const halfW = p.width / 2;
+  let landed = false;
+
+  for (let i = 0; i < stage.platforms.length; i++) {
+    const plat = stage.platforms[i];
+    const withinX = p.x + halfW > plat.x && p.x - halfW < plat.x + plat.width;
+
+    if (plat.type === 'semisolid') {
+      // One-way platform: only land when falling from above and not dropping through
+      if (
+        withinX &&
+        p.vy >= 0 &&
+        p.dropThroughFrames === 0 &&
+        prevY <= plat.y + 2 &&
+        p.y >= plat.y
+      ) {
+        p.y = plat.y;
+        p.vy = 0;
+        landed = true;
+      }
+    } else {
+      // Solid main platform: top landing, side walls, and underside
+      if (withinX && p.vy >= 0 && prevY <= plat.y + 4 && p.y >= plat.y) {
+        p.y = plat.y;
+        p.vy = 0;
+        landed = true;
+      } else {
+        // Side / underside collision against solid block
+        const pTop = p.y - p.height;
+        const pBottom = p.y;
+        const pLeft = p.x - halfW;
+        const pRight = p.x + halfW;
+
+        const platBottom = plat.y + plat.height;
+        const overlapsY = pBottom > plat.y + 2 && pTop < platBottom;
+        const overlapsX = pRight > plat.x && pLeft < plat.x + plat.width;
+
+        if (overlapsX && overlapsY) {
+          // Check underside bump first
+          if (p.vy < 0 && prevY - p.height >= platBottom - 4) {
+            p.y = platBottom + p.height;
+            p.vy = 0.5;
+          } else if (p.x < plat.x + plat.width / 2) {
+            p.x = plat.x - halfW;
+            if (p.vx > 0) p.vx = 0;
+          } else {
+            p.x = plat.x + plat.width + halfW;
+            if (p.vx < 0) p.vx = 0;
+          }
+        }
+      }
+    }
+  }
+
+  p.onGround = landed;
+  if (landed) {
+    p.jumpsRemaining = MAX_JUMPS;
+    p.isFastFalling = false;
+  }
+}
+
+function resolveCombat(state) {
+  const players = state.players;
+
+  for (let i = 0; i < players.length; i++) {
+    const attacker = players[i];
+    const hitbox = getPlayerActiveHitbox(attacker);
+    if (!hitbox) continue;
+
+    for (let j = 0; j < players.length; j++) {
+      if (i === j) continue;
+      const defender = players[j];
+
+      // Prevent multi-hit from the same swing
+      if (attacker.hitTargets.includes(defender.id)) continue;
+
+      const hurtbox = getPlayerHurtbox(defender);
+      if (!hurtbox || hurtbox.invulnerable) continue;
+
+      if (rectsOverlap(hitbox, hurtbox)) {
+        attacker.hitTargets.push(defender.id);
+        applyHit(state, attacker, defender, hitbox.attack, hitbox);
+      }
+    }
+  }
+}
+
+function applyHit(state, attacker, defender, attack, hitbox) {
+  const isShielding = defender.state === PLAYER_STATE.SHIELD && defender.shieldHp > 0;
+
+  // Spark effect at midpoint between hitbox and defender
+  const sparkX = (hitbox.x + hitbox.width / 2 + defender.x) / 2;
+  const sparkY = (hitbox.y + hitbox.height / 2 + (defender.y - defender.height / 2)) / 2;
+
+  if (isShielding) {
+    // Blocked by shield: reduced damage, heavy shield drain, small pushback
+    const chipDamage = Math.round(attack.damage * SHIELD_DAMAGE_MULT);
+    defender.damage = Math.min(MAX_DAMAGE, defender.damage + chipDamage);
+    defender.shieldHp -= attack.damage * 2.2;
+    defender.vx = attacker.facing * attack.baseKnockback * SHIELD_KNOCKBACK_MULT;
+    state.hitlagFrames = Math.max(state.hitlagFrames, Math.max(2, Math.floor(attack.hitlag / 2)));
+
+    state.effects.push({
+      type: 'shield_hit',
+      x: sparkX,
+      y: sparkY,
+      ttl: 8,
+      maxTtl: 8,
+      playerId: defender.id,
+    });
+
+    if (defender.shieldHp <= 0) {
+      defender.shieldHp = 0;
+      defender.state = PLAYER_STATE.SHIELD_BREAK;
+      defender.stateFrame = 0;
+      defender.hitstunFrames = SHIELD_BREAK_STUN_FRAMES;
+      defender.vy = -5.5;
+    }
+    return;
+  }
+
+  // Direct hit: accumulate damage % and compute Smash-style knockback scaling
+  defender.damage = Math.min(MAX_DAMAGE, defender.damage + attack.damage);
+
+  const dmgRatio = defender.damage / 100;
+  const knockback =
+    attack.baseKnockback + dmgRatio * attack.knockbackScaling * (1 + defender.damage / 160);
+
+  const angleRad = (attack.angleDeg * Math.PI) / 180;
+  const dirX = Math.cos(angleRad) * attacker.facing;
+  const dirY = -Math.sin(angleRad); // negative Y is upward in screen coords
+
+  defender.vx = dirX * knockback;
+  defender.vy = dirY * knockback;
+  defender.onGround = false;
+  defender.isFastFalling = false;
+  defender.attackId = null;
+  defender.attackFrame = 0;
+  defender.hitTargets = [];
+  defender.state = PLAYER_STATE.HITSTUN;
+  defender.stateFrame = 0;
+  defender.hitstunFrames = Math.max(8, Math.round(knockback * HITSTUN_KNOCKBACK_MULT));
+
+  state.hitlagFrames = Math.max(state.hitlagFrames, attack.hitlag);
+
+  state.effects.push({
+    type: 'hit_spark',
+    x: sparkX,
+    y: sparkY,
+    ttl: 10,
+    maxTtl: 10,
+    playerId: attacker.id,
+  });
+}
+
+function resolveBlastZones(state, stage) {
+  const bz = stage.blastZones;
+  let aliveCount = 0;
+  let lastAliveId = null;
+
+  for (let i = 0; i < state.players.length; i++) {
+    const p = state.players[i];
+    if (p.state === PLAYER_STATE.ELIMINATED) {
+      continue;
+    }
+
+    const outOfBounds =
+      p.x < bz.left || p.x > bz.right || p.y < bz.top || p.y > bz.bottom;
+
+    if (outOfBounds && p.state !== PLAYER_STATE.RESPAWN) {
+      p.stocks -= 1;
+      p.damage = 0;
+      p.vx = 0;
+      p.vy = 0;
+      p.attackId = null;
+      p.attackFrame = 0;
+      p.hitTargets = [];
+      p.hitstunFrames = 0;
+      p.shieldHp = MAX_SHIELD_HP;
+
+      state.effects.push({
+        type: 'ko_blast',
+        x: clamp(p.x, 20, stage.width - 20),
+        y: clamp(p.y, 20, stage.height - 20),
+        ttl: 24,
+        maxTtl: 24,
+        playerId: p.id,
+      });
+
+      if (p.stocks <= 0) {
+        p.stocks = 0;
+        p.state = PLAYER_STATE.ELIMINATED;
+        p.stateFrame = 0;
+      } else {
+        p.state = PLAYER_STATE.RESPAWN;
+        p.stateFrame = 0;
+        p.respawnFrames = RESPAWN_FRAMES;
+        p.x = stage.respawnPoint.x;
+        p.y = stage.respawnPoint.y;
+      }
+    }
+
+    if (p.state !== PLAYER_STATE.ELIMINATED) {
+      aliveCount += 1;
+      lastAliveId = p.id;
+    }
+  }
+
+  if (state.players.length > 1 && aliveCount <= 1) {
+    state.phase = MATCH_PHASE.FINISHED;
+    state.winnerId = lastAliveId;
+  }
+}

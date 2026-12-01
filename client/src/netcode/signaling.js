@@ -79,6 +79,10 @@ export class SignalingClient {
     this.send({ type: 'signal', to, payload });
   }
 
+  sendRelay(to, payload) {
+    this.send({ type: 'relay', to, payload });
+  }
+
   close() {
     if (this.ws) {
       this.ws.close();

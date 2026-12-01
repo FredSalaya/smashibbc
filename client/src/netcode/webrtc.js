@@ -9,12 +9,35 @@ import {
 const DEFAULT_ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
 ];
+
+const P2P_FALLBACK_TIMEOUT_MS = 3500;
+
+function bufferToBase64(arrayBuffer) {
+  const bytes = new Uint8Array(arrayBuffer);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin);
+}
+
+function base64ToBuffer(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
 
 /**
  * WebRTC P2P transport using an unreliable, unordered RTCDataChannel:
  * { ordered: false, maxRetransmits: 0 }
- * Designed for low-latency GGPO-style rollback netcode.
+ * Includes an automatic WebSocket relay fallback if direct P2P cannot punch
+ * through strict mobile/carrier NAT within 3.5s, so matches always start.
  */
 export class WebRTCTransport {
   constructor({
@@ -43,6 +66,9 @@ export class WebRTCTransport {
     this.remoteDescSet = false;
     this.pingMs = 0;
     this.pingTimer = null;
+    this.fallbackTimer = null;
+    this.opened = false;
+    this.useRelay = false;
     this.closed = false;
 
     this._setupPeerConnection();
@@ -58,15 +84,23 @@ export class WebRTCTransport {
       }
     };
 
+    this.pc.oniceconnectionstatechange = () => {
+      const state = this.pc.iceConnectionState;
+      if ((state === 'failed' || state === 'disconnected') && !this.opened) {
+        this._activateRelayFallback();
+      }
+    };
+
     this.pc.onconnectionstatechange = () => {
       const state = this.pc.connectionState;
-      if (state === 'disconnected' || state === 'failed' || state === 'closed') {
+      if (state === 'failed' && !this.opened) {
+        this._activateRelayFallback();
+      } else if ((state === 'disconnected' || state === 'failed' || state === 'closed') && !this.useRelay) {
         this.close();
       }
     };
 
     if (this.isInitiator) {
-      // Unreliable, unordered channel (UDP-like) for zero head-of-line blocking
       const dc = this.pc.createDataChannel('game-inputs', {
         ordered: false,
         maxRetransmits: 0,
@@ -82,6 +116,35 @@ export class WebRTCTransport {
       if (msg.from !== this.remotePlayerId) return;
       this._handleSignal(msg.payload);
     });
+
+    this._unsubscribeRelay = this.signaling.on('relay', (msg) => {
+      if (msg.from !== this.remotePlayerId || typeof msg.payload !== 'string') return;
+      if (!this.opened) {
+        this._activateRelayFallback();
+      }
+      this._handleIncomingBuffer(base64ToBuffer(msg.payload));
+    });
+
+    // If direct P2P doesn't open within 3.5s (e.g. mobile 4G/5G symmetric NAT), switch to WS relay
+    this.fallbackTimer = setTimeout(() => {
+      if (!this.opened && !this.closed) {
+        this._activateRelayFallback();
+      }
+    }, P2P_FALLBACK_TIMEOUT_MS);
+  }
+
+  _activateRelayFallback() {
+    if (this.closed || this.useRelay) return;
+    this.useRelay = true;
+    if (this.fallbackTimer) {
+      clearTimeout(this.fallbackTimer);
+      this.fallbackTimer = null;
+    }
+    if (!this.opened) {
+      this.opened = true;
+      this._startPingLoop();
+      this.onOpen?.();
+    }
   }
 
   _attachDataChannel(dc) {
@@ -89,33 +152,47 @@ export class WebRTCTransport {
     dc.binaryType = 'arraybuffer';
 
     dc.onopen = () => {
-      this._startPingLoop();
-      this.onOpen?.();
+      if (this.fallbackTimer) {
+        clearTimeout(this.fallbackTimer);
+        this.fallbackTimer = null;
+      }
+      this.useRelay = false;
+      if (!this.opened) {
+        this.opened = true;
+        this._startPingLoop();
+        this.onOpen?.();
+      }
     };
 
     dc.onclose = () => {
-      this.close();
+      if (!this.useRelay) {
+        this.close();
+      }
     };
 
     dc.onmessage = (event) => {
       if (!(event.data instanceof ArrayBuffer)) return;
-      const packet = decodePacket(event.data);
-      if (!packet) return;
-
-      if (packet.type === PACKET_PING) {
-        this.sendRaw(encodePongPacket(packet.timestampMs));
-        return;
-      }
-
-      if (packet.type === PACKET_PONG) {
-        const rtt = Math.max(0, Math.round(performance.now() - packet.timestampMs));
-        this.pingMs = this.pingMs === 0 ? rtt : Math.round(this.pingMs * 0.7 + rtt * 0.3);
-        this.onPingUpdate?.(this.pingMs);
-        return;
-      }
-
-      this.onPacket?.(packet);
+      this._handleIncomingBuffer(event.data);
     };
+  }
+
+  _handleIncomingBuffer(arrayBuffer) {
+    const packet = decodePacket(arrayBuffer);
+    if (!packet) return;
+
+    if (packet.type === PACKET_PING) {
+      this.sendRaw(encodePongPacket(packet.timestampMs));
+      return;
+    }
+
+    if (packet.type === PACKET_PONG) {
+      const rtt = Math.max(0, Math.round(performance.now() - packet.timestampMs));
+      this.pingMs = this.pingMs === 0 ? rtt : Math.round(this.pingMs * 0.7 + rtt * 0.3);
+      this.onPingUpdate?.(this.pingMs);
+      return;
+    }
+
+    this.onPacket?.(packet);
   }
 
   async start() {
@@ -131,27 +208,31 @@ export class WebRTCTransport {
   async _handleSignal(payload) {
     if (!payload || this.closed) return;
 
-    if (payload.kind === 'offer') {
-      await this.pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
-      this.remoteDescSet = true;
-      await this._flushPendingIce();
+    try {
+      if (payload.kind === 'offer') {
+        await this.pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+        this.remoteDescSet = true;
+        await this._flushPendingIce();
 
-      const answer = await this.pc.createAnswer();
-      await this.pc.setLocalDescription(answer);
-      this.signaling.sendSignal(this.remotePlayerId, {
-        kind: 'answer',
-        sdp: this.pc.localDescription,
-      });
-    } else if (payload.kind === 'answer') {
-      await this.pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
-      this.remoteDescSet = true;
-      await this._flushPendingIce();
-    } else if (payload.kind === 'ice-candidate' && payload.candidate) {
-      if (this.remoteDescSet) {
-        await this.pc.addIceCandidate(new RTCIceCandidate(payload.candidate));
-      } else {
-        this.pendingIce.push(payload.candidate);
+        const answer = await this.pc.createAnswer();
+        await this.pc.setLocalDescription(answer);
+        this.signaling.sendSignal(this.remotePlayerId, {
+          kind: 'answer',
+          sdp: this.pc.localDescription,
+        });
+      } else if (payload.kind === 'answer') {
+        await this.pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+        this.remoteDescSet = true;
+        await this._flushPendingIce();
+      } else if (payload.kind === 'ice-candidate' && payload.candidate) {
+        if (this.remoteDescSet) {
+          await this.pc.addIceCandidate(new RTCIceCandidate(payload.candidate));
+        } else {
+          this.pendingIce.push(payload.candidate);
+        }
       }
+    } catch {
+      this._activateRelayFallback();
     }
   }
 
@@ -180,20 +261,30 @@ export class WebRTCTransport {
   }
 
   isOpen() {
+    if (this.closed) return false;
+    if (this.useRelay) return true;
     return Boolean(this.dc && this.dc.readyState === 'open');
   }
 
   sendRaw(arrayBuffer) {
-    if (this.isOpen()) {
+    if (!this.isOpen()) return;
+    if (this.dc && this.dc.readyState === 'open') {
       this.dc.send(arrayBuffer);
+    } else if (this.useRelay) {
+      this.signaling.sendRelay(this.remotePlayerId, bufferToBase64(arrayBuffer));
     }
   }
 
   close() {
     if (this.closed) return;
     this.closed = true;
+    if (this.fallbackTimer) {
+      clearTimeout(this.fallbackTimer);
+      this.fallbackTimer = null;
+    }
     this._stopPingLoop();
     this._unsubscribeSignal?.();
+    this._unsubscribeRelay?.();
     try {
       this.dc?.close();
     } catch {

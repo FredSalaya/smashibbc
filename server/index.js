@@ -172,7 +172,8 @@ function handleMessage(ws, raw) {
       break;
     }
 
-    case 'signal': {
+    case 'signal':
+    case 'relay': {
       const { roomCode, playerId } = ws.meta || {};
       if (!roomCode) {
         sendJson(ws, { type: 'error', message: 'Not inside a room' });
@@ -184,12 +185,14 @@ function handleMessage(ws, raw) {
       const targetId = Number(msg.to);
       const targetWs = room.peers.get(targetId);
       if (!targetWs) {
-        sendJson(ws, { type: 'error', message: `Target peer ${targetId} not found` });
+        if (msg.type === 'signal') {
+          sendJson(ws, { type: 'error', message: `Target peer ${targetId} not found` });
+        }
         return;
       }
 
       sendJson(targetWs, {
-        type: 'signal',
+        type: msg.type,
         from: playerId,
         to: targetId,
         payload: msg.payload,

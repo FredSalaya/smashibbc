@@ -64,6 +64,7 @@ const btnStartLocal = document.getElementById('btn-start-local');
 const btnMpOfflineBack = document.getElementById('btn-mp-offline-back');
 
 const btnArenaExit = document.getElementById('btn-arena-exit');
+const btnArenaFullscreen = document.getElementById('btn-arena-fullscreen');
 const btnDebug = document.getElementById('btn-debug');
 const btnRematch = document.getElementById('btn-rematch');
 
@@ -132,6 +133,11 @@ document.querySelectorAll('#mp-touch-controls .tbtn').forEach((btn) => {
   };
   btn.addEventListener('pointerdown', (e) => {
     e.preventDefault();
+    try {
+      btn.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
     setPressed(true);
   });
   btn.addEventListener('pointerup', (e) => {
@@ -139,7 +145,20 @@ document.querySelectorAll('#mp-touch-controls .tbtn').forEach((btn) => {
     setPressed(false);
   });
   btn.addEventListener('pointercancel', () => setPressed(false));
-  btn.addEventListener('pointerleave', () => setPressed(false));
+  btn.addEventListener('lostpointercapture', () => setPressed(false));
+});
+
+btnArenaFullscreen.addEventListener('click', async () => {
+  try {
+    if (!document.fullscreenElement) {
+      await screens.arena.requestFullscreen?.();
+      await screen.orientation?.lock?.('landscape');
+    } else {
+      await document.exitFullscreen?.();
+    }
+  } catch {
+    // Fullscreen/orientation lock not supported on all browsers (e.g. iOS Safari)
+  }
 });
 
 // Runtime State

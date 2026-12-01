@@ -86,4 +86,8 @@ export const HORDE_BASE_PLAYER_HP = 100;
 export const HORDE_HP_PER_LEVEL = 15;
 export const HORDE_ATK_PER_LEVEL = 3;
 export const HORDE_WAVE_BANNER_FRAMES = 90;
+export const HORDE_INTERMISSION_FRAMES = 270; // 4.5s breather between waves
+export const HORDE_CAR_WARNING_FRAMES = 75;   // 1.25s warning before car crosses
+export const HORDE_CAR_DAMAGE = 22;
+
 

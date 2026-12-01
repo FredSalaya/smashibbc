@@ -94,11 +94,23 @@ export function createInitialState({
         ? {
             wave: 1,
             enemiesRemainingToSpawn: 3,
-            spawnCooldown: 30,
+            spawnCooldown: 55,
+            intermissionFrames: 0, // Breather countdown between waves
             nextNpcId: 1000,
             totalKills: 0,
             bannerFrames: HORDE_WAVE_BANNER_FRAMES,
             npcs: [],
+            // Deterministic street traffic car
+            car: {
+              active: false,
+              warningFrames: 0,
+              cooldownFrames: 360,
+              dir: -1,
+              x: 720,
+              y: 268,
+              speed: 6.2,
+              hitIds: [],
+            },
           }
         : null,
     // Deterministic short-lived visual events (hit sparks, KO flashes) driven by frame counters
@@ -194,10 +206,23 @@ export function cloneState(state) {
       wave: state.horde.wave,
       enemiesRemainingToSpawn: state.horde.enemiesRemainingToSpawn,
       spawnCooldown: state.horde.spawnCooldown,
+      intermissionFrames: state.horde.intermissionFrames,
       nextNpcId: state.horde.nextNpcId,
       totalKills: state.horde.totalKills,
       bannerFrames: state.horde.bannerFrames,
       npcs,
+      car: state.horde.car
+        ? {
+            active: state.horde.car.active,
+            warningFrames: state.horde.car.warningFrames,
+            cooldownFrames: state.horde.car.cooldownFrames,
+            dir: state.horde.car.dir,
+            x: state.horde.car.x,
+            y: state.horde.car.y,
+            speed: state.horde.car.speed,
+            hitIds: state.horde.car.hitIds.length > 0 ? state.horde.car.hitIds.slice() : [],
+          }
+        : null,
     };
   }
 
@@ -316,8 +341,13 @@ export function checksumState(state) {
 
   if (state.horde) {
     mixInt(state.horde.wave);
+    mixInt(state.horde.intermissionFrames);
     mixInt(state.horde.totalKills);
     mixInt(state.horde.npcs.length);
+    if (state.horde.car) {
+      mixInt(state.horde.car.active ? 1 : 0);
+      mixInt(state.horde.car.x * 100);
+    }
     for (let i = 0; i < state.horde.npcs.length; i++) {
       const n = state.horde.npcs[i];
       mixInt(n.id);

@@ -57,8 +57,12 @@ export class PixelRenderer {
     const ctx = this.ctx;
     ctx.imageSmoothingEnabled = false;
 
-    this.drawBackground(ctx, state.frame);
-    this.drawStage(ctx);
+    if (state.gameMode === GAME_MODE.HORDE) {
+      this.drawAdventureStreetBackground(ctx, state.frame);
+    } else {
+      this.drawBackground(ctx, state.frame);
+      this.drawStage(ctx);
+    }
     this.drawEffects(ctx, state.effects);
 
     for (let i = 0; i < state.players.length; i++) {
@@ -70,6 +74,10 @@ export class PixelRenderer {
       for (const npc of state.horde.npcs) {
         this.drawHordeNpc(ctx, npc, state.frame);
       }
+    }
+
+    if (state.horde && state.horde.car) {
+      this.drawHordeCar(ctx, state.horde.car, state.frame);
     }
 
     if (debug) {
@@ -485,36 +493,207 @@ export class PixelRenderer {
     ctx.fillText(`NV.${npc.level} (${npc.hp}HP)`, cx, barY - 3);
   }
 
+  drawAdventureStreetBackground(ctx, frame) {
+    // Sunny daytime sky (La Deportiva & Infonavit Deportiva)
+    const bands = [
+      { y: 0, h: 48, color: '#3b82f6' },
+      { y: 48, h: 48, color: '#60a5fa' },
+      { y: 96, h: 50, color: '#93c5fd' },
+      { y: 146, h: 44, color: '#bfdbfe' },
+    ];
+    for (const b of bands) {
+      ctx.fillStyle = b.color;
+      ctx.fillRect(0, b.y, STAGE_WIDTH, b.h);
+    }
+
+    // Drifting bright clouds
+    const drift = Math.floor((frame * 0.2) % (STAGE_WIDTH + 140));
+    this.drawCloud(ctx, ((60 + drift) % (STAGE_WIDTH + 140)) - 70, 34, '#ffffff');
+    this.drawCloud(ctx, ((290 + drift) % (STAGE_WIDTH + 140)) - 70, 56, '#f1f5f9');
+    this.drawCloud(ctx, ((500 + drift) % (STAGE_WIDTH + 140)) - 70, 28, '#ffffff');
+
+    // Infonavit buildings & La Deportiva skyline
+    const buildings = [
+      { x: 18, y: 112, w: 96, h: 120, color: '#d97757', trim: '#b4533c' },
+      { x: 128, y: 128, w: 88, h: 104, color: '#e2c290', trim: '#c29f6b' },
+      { x: 432, y: 116, w: 92, h: 116, color: '#d4a373', trim: '#b07d4f' },
+      { x: 536, y: 132, w: 88, h: 100, color: '#cbd5e1', trim: '#94a3b8' },
+    ];
+    for (const b of buildings) {
+      ctx.fillStyle = b.color;
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.fillStyle = b.trim;
+      ctx.fillRect(b.x, b.y, b.w, 6);
+      // Windows
+      ctx.fillStyle = '#334155';
+      for (let wy = b.y + 14; wy < b.y + b.h - 24; wy += 20) {
+        for (let wx = b.x + 10; wx < b.x + b.w - 14; wx += 22) {
+          ctx.fillRect(wx, wy, 12, 12);
+          ctx.fillStyle = '#93c5fd';
+          ctx.fillRect(wx + 2, wy + 2, 8, 5);
+          ctx.fillStyle = '#334155';
+        }
+      }
+    }
+
+    // Center Deportiva park trees & green fence
+    ctx.fillStyle = '#15803d';
+    ctx.fillRect(224, 154, 198, 78);
+    const trees = [248, 294, 344, 392];
+    for (const tx of trees) {
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(tx - 4, 184, 8, 46);
+      ctx.fillStyle = '#16a34a';
+      ctx.fillRect(tx - 20, 146, 40, 38);
+      ctx.fillStyle = '#4ade80';
+      ctx.fillRect(tx - 14, 150, 22, 14);
+    }
+
+    // Sidewalk (banqueta)
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(0, 224, STAGE_WIDTH, 24);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(0, 244, STAGE_WIDTH, 6);
+
+    // Asphalt road (carretera) where characters & cars run
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(0, 250, STAGE_WIDTH, 110);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(0, 250, STAGE_WIDTH, 4);
+
+    // Yellow dashed road divider line
+    ctx.fillStyle = '#facc15';
+    for (let rx = 10; rx < STAGE_WIDTH; rx += 56) {
+      ctx.fillRect(rx, 286, 30, 4);
+    }
+
+    // Two semi-solid street awnings (same coordinates as semi-solid platforms so you can jump on them!)
+    for (const plat of this.stage.platforms) {
+      if (plat.type !== 'semisolid') continue;
+      ctx.fillStyle = '#b91c1c';
+      ctx.fillRect(plat.x, plat.y, plat.width, 6);
+      ctx.fillStyle = '#f8fafc';
+      for (let sx = plat.x + 8; sx < plat.x + plat.width - 8; sx += 16) {
+        ctx.fillRect(sx, plat.y, 8, 6);
+      }
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(plat.x, plat.y + 6, plat.width, 3);
+    }
+  }
+
+  drawHordeCar(ctx, car, frame) {
+    // Warning indicator before car enters screen
+    if (!car.active && car.warningFrames > 0) {
+      const blink = Math.floor(frame / 5) % 2 === 0;
+      if (!blink) return;
+      const wx = car.dir < 0 ? STAGE_WIDTH - 66 : 8;
+      ctx.fillStyle = 'rgba(220, 38, 38, 0.92)';
+      ctx.fillRect(wx, 226, 58, 22);
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(wx + 1, 227, 56, 20);
+      ctx.font = 'bold 9px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(car.dir < 0 ? '⚠ AUTO ◀' : '▶ AUTO ⚠', wx + 29, 240);
+      return;
+    }
+
+    if (!car.active) return;
+
+    const carImg = this.sprites.getSheet('car', 'move');
+    const cx = Math.round(car.x);
+    const feetY = Math.round(car.y);
+
+    if (carImg) {
+      // auto_sheet.png: 4 cols x 2 rows (384x224 per cell, wheels at y=212), Row 1 = moving road cycle
+      const col = Math.floor(frame / 4) % 4;
+      const cellW = 384;
+      const cellH = 224;
+      const scale = 0.28;
+      const drawW = Math.round(cellW * scale);
+      const drawH = Math.round(cellH * scale);
+      const wheelOffset = Math.round(212 * scale);
+
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.translate(cx, feetY);
+      // auto_sheet faces right (+1); flip if moving left (-1)
+      if (car.dir < 0) ctx.scale(-1, 1);
+      ctx.drawImage(
+        carImg,
+        col * cellW,
+        1 * cellH,
+        cellW,
+        cellH,
+        Math.round(-drawW / 2),
+        -wheelOffset,
+        drawW,
+        drawH
+      );
+      ctx.restore();
+    } else {
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(cx - 42, feetY - 26, 84, 24);
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(cx - 32, feetY - 6, 14, 8);
+      ctx.fillRect(cx + 18, feetY - 6, 14, 8);
+    }
+  }
+
   drawHordeOverlay(ctx, horde) {
     // Top-center compact wave counter
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
-    ctx.fillRect(STAGE_WIDTH / 2 - 92, 8, 184, 24);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+    ctx.fillRect(STAGE_WIDTH / 2 - 102, 8, 204, 22);
     ctx.strokeStyle = '#ffd147';
     ctx.lineWidth = 1;
-    ctx.strokeRect(STAGE_WIDTH / 2 - 91.5, 8.5, 183, 23);
+    ctx.strokeRect(STAGE_WIDTH / 2 - 101.5, 8.5, 203, 21);
 
     ctx.font = 'bold 10px monospace';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffd147';
     const remaining = horde.enemiesRemainingToSpawn + horde.npcs.length;
-    ctx.fillText(`HORDA NV.${horde.wave} | RESTAN: ${remaining} | KO: ${horde.totalKills}`, STAGE_WIDTH / 2, 23);
+    ctx.fillText(
+      horde.intermissionFrames > 0
+        ? `DESCANSO | SIGUIENTE: NV.${horde.wave + 1} | KO: ${horde.totalKills}`
+        : `HORDA NV.${horde.wave} | RESTAN: ${remaining} | KO: ${horde.totalKills}`,
+      STAGE_WIDTH / 2,
+      22
+    );
 
-    // Wave-up banner
+    // Breather intermission countdown banner!
+    if (horde.intermissionFrames > 0) {
+      const secs = Math.ceil(horde.intermissionFrames / 60);
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.84)';
+      ctx.fillRect(STAGE_WIDTH / 2 - 160, 78, 320, 56);
+      ctx.strokeStyle = '#22c55e';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(STAGE_WIDTH / 2 - 159, 79, 318, 54);
+      ctx.font = 'bold 13px monospace';
+      ctx.fillStyle = '#86efac';
+      ctx.fillText(`¡OLEADA ${horde.wave} SUPERADA!  +15 HP  +3 ATK`, STAGE_WIDTH / 2, 100);
+      ctx.font = 'bold 12px monospace';
+      ctx.fillStyle = '#ffd147';
+      ctx.fillText(`Respira... Horda ${horde.wave + 1} en ${secs}s`, STAGE_WIDTH / 2, 122);
+      return;
+    }
+
+    // Wave-start banner
     if (horde.bannerFrames > 0) {
-      ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
-      ctx.fillRect(STAGE_WIDTH / 2 - 140, 86, 280, 46);
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.8)';
+      ctx.fillRect(STAGE_WIDTH / 2 - 140, 84, 280, 44);
       ctx.strokeStyle = '#ffd147';
       ctx.lineWidth = 2;
-      ctx.strokeRect(STAGE_WIDTH / 2 - 139, 87, 278, 44);
+      ctx.strokeRect(STAGE_WIDTH / 2 - 139, 85, 278, 42);
       ctx.font = 'bold 14px monospace';
       ctx.fillStyle = '#ffd147';
-      ctx.fillText(`HORDA NIVEL ${horde.wave}`, STAGE_WIDTH / 2, 108);
+      ctx.fillText(`HORDA NIVEL ${horde.wave}`, STAGE_WIDTH / 2, 105);
       ctx.font = '9px monospace';
-      ctx.fillStyle = '#86efac';
+      ctx.fillStyle = '#e2e8f0';
       ctx.fillText(
-        horde.wave === 1 ? 'NPCs Nivel 1 (1 HP)!' : '¡SUBISTE DE NIVEL! +15 HP  +3 ATK',
+        horde.wave === 1 ? 'NPCs Nivel 1 (1 HP) — ¡A pelear!' : '¡Enemigos más fuertes! Cuidado con los autos',
         STAGE_WIDTH / 2,
-        124
+        121
       );
     }
   }

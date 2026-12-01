@@ -13,13 +13,21 @@ export class SpriteCache {
     for (const char of roster) {
       this.loadCharacter(char);
     }
-    // Also preload Chakal NPC sheets for Horde mode
+    // Also preload Chakal NPC sheets & Car sheet for Horde mode
     this.loadCharacter({
       id: 'chakal',
       sheets: {
         move: '/assets/chakal/chakal_sheet.png',
         attacks: '/assets/chakal/chakal_attacks_sheet.png',
         hurt: '/assets/chakal/chakal_attacks_sheet.png',
+      },
+    });
+    this.loadCharacter({
+      id: 'car',
+      sheets: {
+        move: '/assets/vehicles/auto_sheet.png',
+        attacks: '/assets/vehicles/auto_sheet.png',
+        hurt: '/assets/vehicles/auto_sheet.png',
       },
     });
   }

@@ -20,6 +20,7 @@ export const P1_BINDINGS = Object.freeze({
   KeyW: INPUT_UP,
   KeyS: INPUT_DOWN,
   Space: INPUT_JUMP,
+  KeyI: INPUT_LIGHT, // Same "A" attack key as Adventure Mode
   KeyF: INPUT_LIGHT,
   KeyG: INPUT_HEAVY,
   KeyH: INPUT_SHIELD,

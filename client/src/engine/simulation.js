@@ -21,7 +21,10 @@ import {
   HITSTUN_GRAVITY_MULT,
   HITSTUN_KNOCKBACK_MULT,
   HORDE_ATK_PER_LEVEL,
+  HORDE_CAR_DAMAGE,
+  HORDE_CAR_WARNING_FRAMES,
   HORDE_HP_PER_LEVEL,
+  HORDE_INTERMISSION_FRAMES,
   HORDE_WAVE_BANNER_FRAMES,
   JUMP_VELOCITY,
   MATCH_PHASE,
@@ -123,7 +126,7 @@ export function stepInPlace(state, inputs, stage = DEFAULT_STAGE) {
   for (let i = 0; i < state.players.length; i++) {
     const p = state.players[i];
     const btn = (inputs[i] ?? INPUT_NONE) & 0xff;
-    updatePlayer(p, btn, stage);
+    updatePlayer(p, btn, stage, state.gameMode === GAME_MODE.HORDE);
   }
 
   // 2. Resolve combat & mode-specific entities
@@ -144,7 +147,7 @@ export function stepInPlace(state, inputs, stage = DEFAULT_STAGE) {
   return state;
 }
 
-function updatePlayer(p, btn, stage) {
+function updatePlayer(p, btn, stage, isHordeStreet = false) {
   if (p.state === PLAYER_STATE.ELIMINATED) {
     return;
   }
@@ -272,11 +275,24 @@ function updatePlayer(p, btn, stage) {
   } else {
     // Actionable states: IDLE, RUN, CROUCH, JUMP, FALL
 
-    // 1. Check attacks
+    // 1. Check attacks (A button combines cleanly with direction just like Adventure Mode)
+    const pressingBack = moveDir !== 0 && moveDir === -p.facing;
+    const pressingForward = moveDir !== 0 && moveDir === p.facing;
+
     if (heavyPressed) {
       startAttack(p, selectAttackId(p, true, upHeld));
     } else if (lightPressed) {
-      startAttack(p, selectAttackId(p, false, upHeld));
+      if (pressingBack && p.dodgeCooldown === 0) {
+        // A + Back -> quick back-evade/dodge!
+        startDodge(p, -p.facing, 0);
+      } else if (pressingForward && p.onGround) {
+        // A + Forward -> strong forward attack
+        startAttack(p, 'heavy_forward');
+      } else if (upHeld) {
+        startAttack(p, p.onGround ? 'heavy_up' : 'light_up');
+      } else {
+        startAttack(p, selectAttackId(p, false, upHeld));
+      }
     } else if (shieldPressed && !p.onGround && p.dodgeCooldown === 0) {
       // Air dodge
       startDodge(p, moveDir, downHeld ? 0.5 : upHeld ? -0.5 : 0);
@@ -293,7 +309,7 @@ function updatePlayer(p, btn, stage) {
         p.dropThroughFrames = DROP_THROUGH_FRAMES;
       }
 
-      // 3. Jump & Double Jump
+      // 3. Jump & Double Jump (also allow Jump to override crouch cleanly)
       if (jumpPressed && p.jumpsRemaining > 0) {
         const isFirstJump = p.onGround || p.jumpsRemaining === MAX_JUMPS;
         p.vy = isFirstJump ? JUMP_VELOCITY : DOUBLE_JUMP_VELOCITY;
@@ -341,7 +357,51 @@ function updatePlayer(p, btn, stage) {
   p.x += p.vx;
   p.y += p.vy;
 
-  resolveStageCollisions(p, prevY, stage);
+  if (isHordeStreet) {
+    resolveHordeStreetCollisions(p, prevY, stage);
+  } else {
+    resolveStageCollisions(p, prevY, stage);
+  }
+}
+
+function resolveHordeStreetCollisions(p, prevY, stage) {
+  const groundY = 268;
+  let landed = false;
+
+  // Keep fighters inside horizontal street bounds
+  p.x = clamp(p.x, 22, stage.width - 22);
+
+  // Full-width street floor
+  if (p.vy >= 0 && prevY <= groundY + 6 && p.y >= groundY) {
+    p.y = groundY;
+    p.vy = 0;
+    landed = true;
+  }
+
+  // Also allow landing on the 2 semi-solid street awnings/platforms
+  const halfW = p.width / 2;
+  for (let i = 0; i < stage.platforms.length; i++) {
+    const plat = stage.platforms[i];
+    if (plat.type !== 'semisolid') continue;
+    const withinX = p.x + halfW > plat.x && p.x - halfW < plat.x + plat.width;
+    if (
+      withinX &&
+      p.vy >= 0 &&
+      p.dropThroughFrames === 0 &&
+      prevY <= plat.y + 2 &&
+      p.y >= plat.y
+    ) {
+      p.y = plat.y;
+      p.vy = 0;
+      landed = true;
+    }
+  }
+
+  p.onGround = landed;
+  if (landed) {
+    p.jumpsRemaining = MAX_JUMPS;
+    p.isFastFalling = false;
+  }
 }
 
 function selectAttackId(p, isHeavy, upHeld) {
@@ -628,21 +688,37 @@ function resolveBlastZones(state, stage) {
 }
 
 // ============================================================================
-// Deterministic Horde Mode (Co-op waves vs scaling Chakal NPCs)
+// Deterministic Horde Mode (Co-op waves vs scaling Chakal NPCs + Street Cars)
 // ============================================================================
 function updateHorde(state, stage) {
   const horde = state.horde;
   if (horde.bannerFrames > 0) horde.bannerFrames -= 1;
 
-  // 1. Spawn NPCs sequentially using deterministic PRNG
+  // 0. Breather intermission between waves!
+  if (horde.intermissionFrames > 0) {
+    horde.intermissionFrames -= 1;
+    // Still let any already-active car finish crossing cleanly
+    if (horde.car && horde.car.active) {
+      updateHordeCar(state, stage);
+    }
+    if (horde.intermissionFrames === 0) {
+      horde.wave += 1;
+      horde.enemiesRemainingToSpawn = 2 + horde.wave;
+      horde.spawnCooldown = 40;
+      horde.bannerFrames = HORDE_WAVE_BANNER_FRAMES;
+    }
+    return;
+  }
+
+  // 1. Spawn NPCs sequentially from left/right street edges (paced so players can breathe)
   if (horde.enemiesRemainingToSpawn > 0) {
     if (horde.spawnCooldown > 0) {
       horde.spawnCooldown -= 1;
-    } else if (horde.npcs.length < 5) {
+    } else if (horde.npcs.length < 4) {
       const r = nextRandom(state.rngState);
       state.rngState = r.nextSeed;
       const fromRight = r.value >= 0.5;
-      const spawnX = fromRight ? 470 : 170;
+      const spawnX = fromRight ? stage.width - 24 : 24;
       const wave = horde.wave;
       const npcHp = wave === 1 ? 1 : 1 + (wave - 1) * 14;
 
@@ -650,28 +726,33 @@ function updateHorde(state, stage) {
         id: horde.nextNpcId++,
         level: wave,
         x: spawnX,
-        y: 130,
+        y: 268,
         vx: 0,
         vy: 0,
         width: FIGHTER_WIDTH,
         height: FIGHTER_HEIGHT,
         facing: fromRight ? -1 : 1,
-        onGround: false,
+        onGround: true,
         hp: npcHp,
         maxHp: npcHp,
         attackPower: 4 + wave * 2,
-        speed: Math.min(3.2, 1.35 + (wave - 1) * 0.22),
-        state: 'fall',
+        speed: Math.min(3.0, 1.2 + (wave - 1) * 0.2),
+        state: 'run',
         stateFrame: 0,
-        attackCooldown: 30,
+        attackCooldown: 40,
         attackFrame: 0,
         didHit: false,
         hitstunFrames: 0,
       });
 
       horde.enemiesRemainingToSpawn -= 1;
-      horde.spawnCooldown = Math.max(28, 70 - wave * 4);
+      horde.spawnCooldown = Math.max(48, 105 - wave * 5);
     }
+  }
+
+  // 1b. Update passing street car hazard (same adventure street feel!)
+  if (horde.car) {
+    updateHordeCar(state, stage);
   }
 
   // 2. Update NPCs (AI, physics, attacks vs players)
@@ -696,7 +777,7 @@ function updateHorde(state, stage) {
     if (npc.hitstunFrames > 0) {
       npc.hitstunFrames -= 1;
       npc.state = 'hitstun';
-      npc.vx = approachZero(npc.vx, 0.12);
+      npc.vx = approachZero(npc.vx, 0.14);
       npc.vy = Math.min(MAX_FALL_SPEED, npc.vy + GRAVITY);
     } else if (npc.state === 'attack') {
       npc.attackFrame += 1;
@@ -727,10 +808,9 @@ function updateHorde(state, stage) {
         npc.state = 'idle';
         npc.attackFrame = 0;
         npc.didHit = false;
-        npc.attackCooldown = Math.max(24, 52 - npc.level * 3);
+        npc.attackCooldown = Math.max(30, 62 - npc.level * 3);
       }
     } else {
-      // Chase nearest player
       if (target) {
         const dx = target.x - npc.x;
         const dy = target.y - npc.y;
@@ -744,8 +824,7 @@ function updateHorde(state, stage) {
         } else {
           npc.vx = npc.facing * npc.speed;
           npc.state = npc.onGround ? 'run' : 'fall';
-          // Hop up if target is higher on a platform
-          if (npc.onGround && dy < -36 && npc.stateFrame % 35 === 0) {
+          if (npc.onGround && dy < -36 && npc.stateFrame % 40 === 0) {
             npc.vy = -7.8;
             npc.onGround = false;
           }
@@ -760,14 +839,7 @@ function updateHorde(state, stage) {
     const prevY = npc.y;
     npc.x += npc.vx;
     npc.y += npc.vy;
-    resolveStageCollisions(npc, prevY, stage);
-
-    // Keep NPCs on stage unless knocked out by blast zone
-    const bz = stage.blastZones;
-    if (npc.x < bz.left || npc.x > bz.right || npc.y > bz.bottom) {
-      horde.npcs.splice(i, 1);
-      horde.totalKills += 1;
-    }
+    resolveHordeStreetCollisions(npc, prevY, stage);
   }
 
   // 3. Player hitboxes vs NPCs
@@ -823,12 +895,12 @@ function updateHorde(state, stage) {
     }
   }
 
-  // 4. Advance wave & level up players (+HP and +ATK points!)
+  // 4. Wave cleared -> level up players & start breather intermission!
   if (horde.enemiesRemainingToSpawn === 0 && horde.npcs.length === 0) {
-    horde.wave += 1;
-    horde.enemiesRemainingToSpawn = 2 + horde.wave;
-    horde.spawnCooldown = 45;
-    horde.bannerFrames = HORDE_WAVE_BANNER_FRAMES;
+    horde.intermissionFrames = HORDE_INTERMISSION_FRAMES;
+    if (horde.car) {
+      horde.car.warningFrames = 0;
+    }
 
     for (let i = 0; i < state.players.length; i++) {
       const p = state.players[i];
@@ -838,6 +910,101 @@ function updateHorde(state, stage) {
       p.hp = Math.min(p.maxHp, p.hp + HORDE_HP_PER_LEVEL + 10);
       p.attackBonus += HORDE_ATK_PER_LEVEL;
     }
+  }
+}
+
+function updateHordeCar(state, stage) {
+  const car = state.horde.car;
+  if (!car) return;
+
+  if (!car.active) {
+    if (car.warningFrames > 0) {
+      car.warningFrames -= 1;
+      if (car.warningFrames === 0) {
+        car.active = true;
+        car.x = car.dir < 0 ? stage.width + 70 : -70;
+        car.y = 268;
+        car.speed = 5.8 + Math.min(2.4, (state.horde.wave - 1) * 0.35);
+        car.hitIds = [];
+      }
+    } else if (car.cooldownFrames > 0) {
+      car.cooldownFrames -= 1;
+    } else {
+      const r = nextRandom(state.rngState);
+      state.rngState = r.nextSeed;
+      car.dir = r.value >= 0.5 ? -1 : 1;
+      car.warningFrames = HORDE_CAR_WARNING_FRAMES;
+    }
+    return;
+  }
+
+  // Car zooming across street
+  car.x += car.dir * car.speed;
+
+  const carBox = {
+    x: car.x - 42,
+    y: car.y - 26,
+    width: 84,
+    height: 26,
+  };
+
+  // Hit players who didn't jump over the car
+  for (let i = 0; i < state.players.length; i++) {
+    const p = state.players[i];
+    if (car.hitIds.includes(p.id)) continue;
+    const hurt = getPlayerHurtbox(p);
+    if (!hurt || hurt.invulnerable) continue;
+    if (rectsOverlap(carBox, hurt)) {
+      car.hitIds.push(p.id);
+      p.hp = Math.max(0, p.hp - HORDE_CAR_DAMAGE);
+      p.vx = car.dir * 6.2;
+      p.vy = -5.8;
+      p.onGround = false;
+      p.state = PLAYER_STATE.HITSTUN;
+      p.hitstunFrames = 22;
+      p.invulnFrames = 30;
+      state.effects.push({
+        type: 'hit_spark',
+        x: p.x,
+        y: p.y - 16,
+        ttl: 12,
+        maxTtl: 12,
+        playerId: p.id,
+      });
+      if (p.hp <= 0) {
+        p.stocks = 0;
+        p.state = PLAYER_STATE.ELIMINATED;
+      }
+    }
+  }
+
+  // Also knock Chakal NPCs if they're in the car's path!
+  for (let j = state.horde.npcs.length - 1; j >= 0; j--) {
+    const npc = state.horde.npcs[j];
+    if (car.hitIds.includes(npc.id)) continue;
+    const npcBox = {
+      x: npc.x - npc.width / 2,
+      y: npc.y - npc.height,
+      width: npc.width,
+      height: npc.height,
+    };
+    if (rectsOverlap(carBox, npcBox)) {
+      car.hitIds.push(npc.id);
+      npc.hp -= 12;
+      npc.vx = car.dir * 5.8;
+      npc.vy = -4.5;
+      npc.hitstunFrames = 18;
+      npc.state = 'hitstun';
+      if (npc.hp <= 0) {
+        state.horde.npcs.splice(j, 1);
+        state.horde.totalKills += 1;
+      }
+    }
+  }
+
+  if (car.x < -110 || car.x > stage.width + 110) {
+    car.active = false;
+    car.cooldownFrames = Math.max(240, 440 - state.horde.wave * 20);
   }
 }
 

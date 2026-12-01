@@ -2,7 +2,7 @@
 <html lang="es">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>El Ukulele Dorado // SMASH IBBC</title>
     <style>
       :root {
@@ -48,16 +48,15 @@
       }
 
       .load-box {
-        width: min(100%, 420px);
+        width: min(100%, 400px);
         background: var(--panel);
         border: 2px solid var(--accent);
-        padding: 28px 24px;
+        padding: 26px 22px;
         text-align: center;
-        box-shadow: 0 14px 40px rgba(0, 0, 0, 0.7);
       }
 
       .load-title {
-        font-size: 1.15rem;
+        font-size: 1.1rem;
         font-weight: 800;
         letter-spacing: 0.14em;
         color: var(--accent);
@@ -67,7 +66,7 @@
       .load-sub {
         font-size: 0.78rem;
         color: var(--muted);
-        margin: 0 0 18px;
+        margin: 0 0 16px;
       }
 
       .load-bar-track {
@@ -87,13 +86,13 @@
       }
 
       #app-load-status {
-        font-size: 0.76rem;
+        font-size: 0.75rem;
         color: var(--text);
         min-height: 1.2em;
       }
 
-      /* 2. Menú Selector Limpio (solo PLAY y MULTIPLAYER) */
-      #main-menu {
+      /* 2. Menús Limpios (Principal y Submenús Multiplayer) */
+      .clean-screen {
         position: fixed;
         inset: 0;
         background: var(--bg);
@@ -101,32 +100,33 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 28px;
+        gap: 22px;
         padding: 24px;
+        z-index: 30;
       }
 
       .menu-title {
         margin: 0;
-        font-size: clamp(1.3rem, 3vw, 1.9rem);
-        letter-spacing: 0.16em;
+        font-size: clamp(1.25rem, 3vw, 1.8rem);
+        letter-spacing: 0.15em;
         color: var(--accent);
         text-align: center;
       }
 
-      .menu-actions {
+      .menu-stack {
         display: flex;
         flex-direction: column;
-        gap: 14px;
-        width: min(100%, 280px);
+        gap: 12px;
+        width: min(100%, 300px);
       }
 
       .menu-btn {
         font-family: inherit;
-        font-size: 1rem;
+        font-size: 0.95rem;
         font-weight: 800;
-        letter-spacing: 0.12em;
+        letter-spacing: 0.1em;
         text-transform: uppercase;
-        padding: 15px 24px;
+        padding: 14px 20px;
         cursor: pointer;
         border: 2px solid var(--border);
         background: var(--panel);
@@ -143,14 +143,113 @@
         transform: translateY(2px);
       }
 
-      .menu-btn.play-primary {
+      .menu-btn.primary {
         background: var(--accent);
         color: #090b16;
         border-color: var(--accent);
       }
 
-      .menu-btn.play-primary:hover {
+      .menu-btn.primary:hover {
         background: #fde047;
+      }
+
+      .menu-btn.subtle {
+        background: transparent;
+        border-color: #27324b;
+        color: var(--muted);
+        font-size: 0.82rem;
+        padding: 10px 16px;
+      }
+
+      .menu-btn.subtle:hover {
+        color: var(--text);
+        border-color: var(--border);
+      }
+
+      .menu-field {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        font-size: 0.76rem;
+        color: var(--muted);
+      }
+
+      .menu-field select,
+      .menu-field input {
+        font-family: inherit;
+        font-size: 0.92rem;
+        color: var(--text);
+        background: #0f172a;
+        border: 2px solid var(--border);
+        padding: 10px 12px;
+        width: 100%;
+      }
+
+      .mode-toggle {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+
+      .mode-pill {
+        font-family: inherit;
+        font-size: 0.86rem;
+        font-weight: 800;
+        padding: 12px 10px;
+        cursor: pointer;
+        background: #0f172a;
+        color: var(--muted);
+        border: 2px solid var(--border);
+        text-transform: uppercase;
+      }
+
+      .mode-pill.selected {
+        border-color: var(--accent);
+        color: var(--accent);
+        background: #1d2448;
+      }
+
+      .room-code-big {
+        text-align: center;
+        padding: 12px;
+        background: #0f172a;
+        border: 2px dashed var(--accent);
+        color: var(--accent);
+        font-size: 1.6rem;
+        font-weight: 800;
+        letter-spacing: 0.28em;
+      }
+
+      .status-msg {
+        text-align: center;
+        font-size: 0.8rem;
+        color: #93c5fd;
+        min-height: 1.2em;
+      }
+
+      .status-msg.error {
+        color: #fca5a5;
+      }
+
+      details.net-advanced {
+        font-size: 0.74rem;
+        color: var(--muted);
+        border-top: 1px solid #1e293b;
+        padding-top: 8px;
+      }
+
+      details.net-advanced summary {
+        cursor: pointer;
+        user-select: none;
+        list-style: none;
+        text-align: center;
+      }
+
+      details.net-advanced .adv-body {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 10px;
       }
 
       /* 3A. Contenedor Pantalla Completa Modo Aventura (PLAY) */
@@ -170,84 +269,46 @@
         display: block;
       }
 
-      /* 3B. Contenedor Modo Multiplayer (SMASH) */
-      #multiplayer-shell {
-        min-height: 100vh;
-        background: radial-gradient(circle at top, #181d42 0%, var(--bg) 70%);
+      /* 3B. Arena Activa Multiplayer (SMASH / HORDA) */
+      #multiplayer-arena {
+        position: fixed;
+        inset: 0;
+        background: #050712;
         display: flex;
         flex-direction: column;
         align-items: center;
-        padding: 16px;
-        gap: 12px;
+        justify-content: center;
+        padding: 10px;
+        gap: 8px;
+        z-index: 35;
       }
 
-      header {
+      .arena-topbar {
         width: 100%;
         max-width: 960px;
         display: flex;
-        flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
-        gap: 10px;
-        padding: 10px 14px;
-        background: var(--panel);
-        border: 2px solid var(--border);
-      }
-
-      header h1 {
-        margin: 0;
-        font-size: 1.05rem;
-        letter-spacing: 0.08em;
-        color: var(--accent);
-      }
-
-      .toolbar {
-        display: flex;
         gap: 8px;
-        flex-wrap: wrap;
-        align-items: center;
       }
 
-      #multiplayer-shell button,
-      #multiplayer-shell input,
-      #multiplayer-shell select {
+      .arena-topbar button {
         font-family: inherit;
-        font-size: 0.82rem;
-        color: var(--text);
-        background: #0f172a;
-        border: 2px solid var(--border);
-        padding: 6px 10px;
-      }
-
-      #multiplayer-shell button {
-        cursor: pointer;
+        font-size: 0.78rem;
         font-weight: 700;
         text-transform: uppercase;
-        letter-spacing: 0.04em;
-        transition: border-color 0.12s, background 0.12s;
+        color: var(--text);
+        background: var(--panel);
+        border: 2px solid var(--border);
+        padding: 6px 10px;
+        cursor: pointer;
       }
 
-      #multiplayer-shell button:hover:not(:disabled) {
+      .arena-topbar button:hover {
         border-color: var(--accent);
-        background: #1e293b;
       }
 
-      #multiplayer-shell button:disabled {
-        opacity: 0.45;
-        cursor: not-allowed;
-      }
-
-      #multiplayer-shell button.primary {
-        border-color: var(--accent);
-        color: #090b1a;
-        background: var(--accent);
-      }
-
-      #multiplayer-shell button.primary:hover:not(:disabled) {
-        background: #fde047;
-      }
-
-      #multiplayer-shell button.active-toggle {
+      .arena-topbar button.active-toggle {
         border-color: var(--ok);
         color: #86efac;
       }
@@ -258,8 +319,7 @@
         max-width: 960px;
         aspect-ratio: 16 / 9;
         background: #050712;
-        border: 3px solid var(--border);
-        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+        border: 2px solid var(--border);
         overflow: hidden;
       }
 
@@ -271,103 +331,65 @@
         image-rendering: crisp-edges;
       }
 
-      .lobby-overlay {
+      /* Controles táctiles para celular en Multiplayer */
+      #mp-touch-controls {
         position: absolute;
-        inset: 0;
-        background: rgba(9, 11, 26, 0.88);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 16px;
+        left: 10px;
+        right: 10px;
+        bottom: 10px;
+        display: none;
+        justify-content: space-between;
+        align-items: flex-end;
+        pointer-events: none;
+        z-index: 15;
       }
 
-      .lobby-card {
-        width: 100%;
-        max-width: 660px;
-        background: var(--panel);
-        border: 2px solid var(--accent);
-        padding: 18px;
+      @media (hover: none) and (pointer: coarse), (max-width: 768px) {
+        #mp-touch-controls.active {
+          display: flex;
+        }
+        .pc-hint {
+          display: none;
+        }
+      }
+
+      .touch-dpad {
         display: grid;
-        gap: 14px;
+        grid-template-columns: repeat(3, 42px);
+        grid-template-rows: repeat(2, 42px);
+        gap: 4px;
+        pointer-events: auto;
       }
 
-      .lobby-grid {
+      .touch-actions {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-        gap: 14px;
+        grid-template-columns: repeat(2, 52px);
+        gap: 6px;
+        pointer-events: auto;
       }
 
-      .panel-box {
-        background: #0c1026;
-        border: 1px solid var(--border);
-        padding: 12px;
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-      }
-
-      .panel-box h2 {
-        margin: 0;
-        font-size: 0.9rem;
-        color: var(--accent);
-      }
-
-      .row {
-        display: flex;
-        gap: 8px;
-        align-items: center;
-      }
-
-      .row input {
-        flex: 1;
-        min-width: 0;
-      }
-
-      .status-line {
-        font-size: 0.8rem;
-        color: #93c5fd;
-        min-height: 1.2em;
-      }
-
-      .status-line.error {
-        color: #fca5a5;
-      }
-
-      .room-code-badge {
-        display: inline-block;
-        padding: 4px 10px;
-        background: #1e293b;
-        border: 2px dashed var(--accent);
-        color: var(--accent);
-        font-size: 1.1rem;
+      .tbtn {
+        background: rgba(19, 24, 51, 0.78);
+        border: 2px solid rgba(226, 232, 240, 0.75);
+        color: #fff;
+        font-family: inherit;
         font-weight: 800;
-        letter-spacing: 0.2em;
+        font-size: 0.72rem;
+        border-radius: 6px;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
       }
 
-      .controls-bar {
-        width: 100%;
-        max-width: 960px;
-        background: var(--panel);
-        border: 2px solid var(--border);
-        padding: 10px 14px;
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-        gap: 10px;
-        font-size: 0.78rem;
+      .tbtn.pressed {
+        background: rgba(255, 209, 71, 0.9);
+        color: #090b16;
+      }
+
+      .pc-hint {
+        font-size: 0.72rem;
         color: var(--muted);
-      }
-
-      .controls-bar strong.p1 {
-        color: var(--p1);
-      }
-      .controls-bar strong.p2 {
-        color: var(--p2);
-      }
-      .kbd {
-        color: var(--text);
-        background: #1e293b;
-        padding: 1px 4px;
-        border: 1px solid #475569;
+        text-align: center;
       }
     </style>
   </head>
@@ -376,20 +398,117 @@
     <section id="app-loading">
       <div class="load-box">
         <h1 class="load-title">EL UKULELE DORADO</h1>
-        <p class="load-sub">Descargando sprite sheets y recursos...</p>
+        <p class="load-sub">Cargando recursos...</p>
         <div class="load-bar-track">
           <div id="app-load-fill"></div>
         </div>
-        <div id="app-load-status">Preparando (0%)</div>
+        <div id="app-load-status">0%</div>
       </div>
     </section>
 
-    <!-- 2. Menú Selector Limpio -->
-    <section id="main-menu" class="hidden">
+    <!-- 2. Menú Principal Limpio -->
+    <section id="main-menu" class="clean-screen hidden">
       <h1 class="menu-title">EL UKULELE DORADO</h1>
-      <div class="menu-actions">
-        <button id="btn-menu-play" class="menu-btn play-primary">PLAY</button>
+      <div class="menu-stack">
+        <button id="btn-menu-play" class="menu-btn primary">PLAY</button>
         <button id="btn-menu-multiplayer" class="menu-btn">MULTIPLAYER</button>
+      </div>
+    </section>
+
+    <!-- 2B. Multiplayer: Online / Offline -->
+    <section id="mp-root" class="clean-screen hidden">
+      <h1 class="menu-title">MULTIPLAYER</h1>
+      <div class="menu-stack">
+        <button id="btn-mp-online" class="menu-btn primary">ONLINE</button>
+        <button id="btn-mp-offline" class="menu-btn">OFFLINE (PC)</button>
+        <button id="btn-mp-root-back" class="menu-btn subtle">← Volver</button>
+      </div>
+    </section>
+
+    <!-- 2C. Online: Crear Sala / Unirse a Sala -->
+    <section id="mp-online" class="clean-screen hidden">
+      <h1 class="menu-title">ONLINE</h1>
+      <div class="menu-stack">
+        <label class="menu-field">
+          Personaje
+          <select id="select-online-char"></select>
+        </label>
+        <button id="btn-online-create-view" class="menu-btn primary">CREAR SALA</button>
+        <button id="btn-online-join-view" class="menu-btn">UNIRSE A SALA</button>
+        <details class="net-advanced">
+          <summary>⚙ Ajustes de red</summary>
+          <div class="adv-body">
+            <label class="menu-field">
+              Servidor
+              <input id="input-server-url" type="text" />
+            </label>
+            <label class="menu-field">
+              Input Delay
+              <select id="select-input-delay">
+                <option value="1">1 frame</option>
+                <option value="2" selected>2 frames</option>
+                <option value="3">3 frames</option>
+              </select>
+            </label>
+          </div>
+        </details>
+        <button id="btn-mp-online-back" class="menu-btn subtle">← Volver</button>
+      </div>
+    </section>
+
+    <!-- 2D. Online -> Crear Sala (Smash / Horda) -->
+    <section id="mp-create" class="clean-screen hidden">
+      <h1 class="menu-title">CREAR SALA</h1>
+      <div class="menu-stack">
+        <div class="mode-toggle">
+          <button id="btn-create-mode-smash" class="mode-pill selected">SMASH</button>
+          <button id="btn-create-mode-horde" class="mode-pill">HORDA</button>
+        </div>
+        <button id="btn-create-room" class="menu-btn primary">CREAR</button>
+        <div id="room-code-display" class="room-code-big hidden">----</div>
+        <div id="create-status" class="status-msg"></div>
+        <button id="btn-mp-create-back" class="menu-btn subtle">← Volver</button>
+      </div>
+    </section>
+
+    <!-- 2E. Online -> Unirse a Sala -->
+    <section id="mp-join" class="clean-screen hidden">
+      <h1 class="menu-title">UNIRSE A SALA</h1>
+      <div class="menu-stack">
+        <label class="menu-field">
+          Código de sala
+          <input
+            id="input-room-code"
+            type="text"
+            maxlength="6"
+            placeholder="ABCD"
+            style="text-transform: uppercase; text-align: center; font-size: 1.2rem; letter-spacing: 0.2em"
+          />
+        </label>
+        <button id="btn-join-room" class="menu-btn primary">ENTRAR</button>
+        <div id="join-status" class="status-msg"></div>
+        <button id="btn-mp-join-back" class="menu-btn subtle">← Volver</button>
+      </div>
+    </section>
+
+    <!-- 2F. Offline (PC) -> Smash / Horda -->
+    <section id="mp-offline" class="clean-screen hidden">
+      <h1 class="menu-title">OFFLINE (PC)</h1>
+      <div class="menu-stack">
+        <div class="mode-toggle">
+          <button id="btn-offline-mode-smash" class="mode-pill selected">SMASH</button>
+          <button id="btn-offline-mode-horde" class="mode-pill">HORDA</button>
+        </div>
+        <label class="menu-field">
+          P1 Personaje
+          <select id="select-local-p1"></select>
+        </label>
+        <label class="menu-field">
+          P2 Personaje
+          <select id="select-local-p2"></select>
+        </label>
+        <button id="btn-start-local" class="menu-btn primary">JUGAR</button>
+        <button id="btn-mp-offline-back" class="menu-btn subtle">← Volver</button>
       </div>
     </section>
 
@@ -398,107 +517,41 @@
       <iframe id="adventure-frame" title="El Ukulele Dorado — Modo Aventura"></iframe>
     </section>
 
-    <!-- 3B. Modo Multiplayer (SMASH 1v1 Local / WebRTC Rollback) -->
-    <section id="multiplayer-shell" class="hidden">
-      <header>
-        <h1>SMASH IBBC // MULTIPLAYER</h1>
-        <div class="toolbar">
-          <button id="btn-back-home">← Inicio</button>
-          <button id="btn-debug" title="Toggle Hitboxes, Hurtboxes & Netcode Metrics (F3)">
-            Debug [F3]
-          </button>
-          <button id="btn-rematch" title="Restart match (R)" disabled>Rematch [R]</button>
-          <button id="btn-lobby">Lobby</button>
+    <!-- 3B. Arena Multiplayer (SMASH / HORDA) -->
+    <section id="multiplayer-arena" class="hidden">
+      <div class="arena-topbar">
+        <button id="btn-arena-exit">← Salir</button>
+        <div style="display: flex; gap: 6px">
+          <button id="btn-debug">Debug [F3]</button>
+          <button id="btn-rematch">Reiniciar [R]</button>
         </div>
-      </header>
+      </div>
 
-      <main class="stage-shell">
+      <div class="stage-shell">
         <canvas id="game-canvas" width="640" height="360"></canvas>
 
-        <section id="lobby-overlay" class="lobby-overlay">
-          <div class="lobby-card">
-            <div class="lobby-grid">
-              <div class="panel-box">
-                <h2>1. Local 1v1 (Offline)</h2>
-                <p style="margin: 0; font-size: 0.78rem; color: var(--muted)">
-                  Combate 1v1 a 60 Hz en un solo teclado.
-                </p>
-                <div class="row">
-                  <label style="font-size: 0.75rem; color: var(--muted); flex: 1">
-                    P1 Personaje
-                    <select id="select-local-p1" style="width: 100%; margin-top: 4px"></select>
-                  </label>
-                  <label style="font-size: 0.75rem; color: var(--muted); flex: 1">
-                    P2 Personaje
-                    <select id="select-local-p2" style="width: 100%; margin-top: 4px"></select>
-                  </label>
-                </div>
-                <button id="btn-start-local" class="primary">Play Local 1v1</button>
-              </div>
-
-              <div class="panel-box">
-                <h2>2. Online 1v1 (WebRTC + Rollback)</h2>
-                <label style="font-size: 0.75rem; color: var(--muted)">
-                  Signaling Server (WS / WSS)
-                  <input id="input-server-url" type="text" style="width: 100%; margin-top: 4px" />
-                </label>
-
-                <div class="row">
-                  <label style="font-size: 0.75rem; color: var(--muted); flex: 1">
-                    Tu Personaje
-                    <select id="select-online-char" style="width: 100%; margin-top: 4px"></select>
-                  </label>
-                  <label style="font-size: 0.75rem; color: var(--muted); flex: 1">
-                    Input Delay
-                    <select id="select-input-delay" style="width: 100%; margin-top: 4px">
-                      <option value="1">1 frame (16.7ms)</option>
-                      <option value="2" selected>2 frames (33.3ms)</option>
-                      <option value="3">3 frames (50.0ms)</option>
-                    </select>
-                  </label>
-                </div>
-
-                <div class="row">
-                  <button id="btn-create-room" class="primary" style="flex: 1">Create Room</button>
-                </div>
-
-                <div class="row">
-                  <input
-                    id="input-room-code"
-                    type="text"
-                    maxlength="6"
-                    placeholder="ROOM CODE (e.g. ABCD)"
-                    style="text-transform: uppercase"
-                  />
-                  <button id="btn-join-room">Join</button>
-                </div>
-
-                <div id="room-code-display" style="display: none">
-                  Code: <span id="room-code-value" class="room-code-badge">----</span>
-                </div>
-                <div id="lobby-status" class="status-line">Ready to play.</div>
-              </div>
-            </div>
+        <!-- Controles táctiles automáticos para celular -->
+        <div id="mp-touch-controls" class="active">
+          <div class="touch-dpad">
+            <div></div>
+            <button class="tbtn" data-flag="up">▲</button>
+            <div></div>
+            <button class="tbtn" data-flag="left">◀</button>
+            <button class="tbtn" data-flag="down">▼</button>
+            <button class="tbtn" data-flag="right">▶</button>
           </div>
-        </section>
-      </main>
+          <div class="touch-actions">
+            <button class="tbtn" data-flag="light">GOLPE</button>
+            <button class="tbtn" data-flag="heavy">FUERTE</button>
+            <button class="tbtn" data-flag="shield">ESCUDO</button>
+            <button class="tbtn" data-flag="jump">SALTAR</button>
+          </div>
+        </div>
+      </div>
 
-      <footer class="controls-bar">
-        <div>
-          <strong class="p1">P1 (Local &amp; Online):</strong>
-          Move <span class="kbd">A</span>/<span class="kbd">D</span> · Up/Down
-          <span class="kbd">W</span>/<span class="kbd">S</span> · Jump
-          <span class="kbd">Space</span> · Light <span class="kbd">F</span> · Heavy
-          <span class="kbd">G</span> · Shield/Dodge <span class="kbd">H</span>
-        </div>
-        <div>
-          <strong class="p2">P2 (Local 1v1):</strong>
-          Move <span class="kbd">←</span>/<span class="kbd">→</span> · Up/Down
-          <span class="kbd">↑</span>/<span class="kbd">↓</span> · Jump
-          <span class="kbd">Enter</span> · Light <span class="kbd">J</span> · Heavy
-          <span class="kbd">K</span> · Shield/Dodge <span class="kbd">L</span>
-        </div>
-      </footer>
+      <div class="pc-hint">
+        P1: WASD + Espacio + F/G/H &nbsp;|&nbsp; P2 (Offline): Flechas + Enter + J/K/L
+      </div>
     </section>
 
     <script type="module" src="/src/main.js"></script>

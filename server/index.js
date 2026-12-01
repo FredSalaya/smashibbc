@@ -85,10 +85,12 @@ function handleMessage(ws, raw) {
       const roomCode = generateRoomCode(4);
       const seed = generateMatchSeed();
       const characterId = typeof msg.characterId === 'string' ? msg.characterId : 'samy';
+      const gameMode = msg.gameMode === 'horde' ? 'horde' : 'smash';
       const room = {
         code: roomCode,
         seed,
         maxPlayers,
+        gameMode,
         peers: new Map([[0, ws]]),
         characters: new Map([[0, characterId]]),
       };
@@ -102,6 +104,7 @@ function handleMessage(ws, raw) {
         maxPlayers,
         seed,
         characterId,
+        gameMode,
       });
       break;
     }
@@ -161,6 +164,7 @@ function handleMessage(ws, raw) {
             roomCode,
             playerCount: room.peers.size,
             seed: room.seed,
+            gameMode: room.gameMode,
             characters,
           });
         }

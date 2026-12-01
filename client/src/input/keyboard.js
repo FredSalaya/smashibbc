@@ -41,6 +41,7 @@ export const P2_BINDINGS = Object.freeze({
 export class KeyboardInput {
   constructor() {
     this.pressedCodes = new Set();
+    this.virtualMask = INPUT_NONE;
     this._onKeyDown = (e) => {
       // Avoid capturing typing inside lobby text inputs
       if (
@@ -59,11 +60,24 @@ export class KeyboardInput {
     };
     this._onBlur = () => {
       this.pressedCodes.clear();
+      this.virtualMask = INPUT_NONE;
     };
 
     window.addEventListener('keydown', this._onKeyDown);
     window.addEventListener('keyup', this._onKeyUp);
     window.addEventListener('blur', this._onBlur);
+  }
+
+  setVirtualFlag(flag, pressed) {
+    if (pressed) {
+      this.virtualMask = (this.virtualMask | flag) & 0xff;
+    } else {
+      this.virtualMask = (this.virtualMask & ~flag) & 0xff;
+    }
+  }
+
+  clearVirtual() {
+    this.virtualMask = INPUT_NONE;
   }
 
   sampleMask(bindings) {
@@ -77,12 +91,12 @@ export class KeyboardInput {
   }
 
   sampleLocalTwoPlayer() {
-    return [this.sampleMask(P1_BINDINGS), this.sampleMask(P2_BINDINGS)];
+    return [(this.sampleMask(P1_BINDINGS) | this.virtualMask) & 0xff, this.sampleMask(P2_BINDINGS)];
   }
 
   sampleOnlineSinglePlayer() {
-    // Allow either WASD+FGH or Arrows+JKL for comfort in online 1v1
-    return (this.sampleMask(P1_BINDINGS) | this.sampleMask(P2_BINDINGS)) & 0xff;
+    // Allow WASD+FGH, Arrows+JKL, or mobile touch buttons
+    return (this.sampleMask(P1_BINDINGS) | this.sampleMask(P2_BINDINGS) | this.virtualMask) & 0xff;
   }
 
   destroy() {

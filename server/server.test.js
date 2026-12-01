@@ -39,20 +39,23 @@ test('signaling server handles /health, room creation/join, SDP relay, and clean
       new Promise((r) => ws2.once('open', r)),
     ]);
 
-    // 3. P1 creates room with characterId
+    // 3. P1 creates room with characterId and gameMode
     const createdPromise = waitForMessage(ws1, (m) => m.type === 'room_created');
-    ws1.send(JSON.stringify({ type: 'create_room', maxPlayers: 2, characterId: 'samy' }));
+    ws1.send(JSON.stringify({ type: 'create_room', maxPlayers: 2, characterId: 'samy', gameMode: 'horde' }));
     const created = await createdPromise;
     assert.equal(created.playerId, 0);
     assert.equal(created.roomCode.length, 4);
+    assert.equal(created.gameMode, 'horde');
 
-    // 4. P2 joins room -> both receive room_ready with synced characters
+    // 4. P2 joins room -> both receive room_ready with synced characters & gameMode
     const ready1 = waitForMessage(ws1, (m) => m.type === 'room_ready');
     const ready2 = waitForMessage(ws2, (m) => m.type === 'room_ready');
     ws2.send(JSON.stringify({ type: 'join_room', roomCode: created.roomCode, characterId: 'gatito' }));
     const [r1, r2] = await Promise.all([ready1, ready2]);
     assert.equal(r1.seed, r2.seed);
     assert.equal(r1.playerCount, 2);
+    assert.equal(r1.gameMode, 'horde');
+    assert.equal(r2.gameMode, 'horde');
     assert.deepEqual(r1.characters, ['samy', 'gatito']);
     assert.deepEqual(r2.characters, ['samy', 'gatito']);
 

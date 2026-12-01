@@ -11,7 +11,7 @@ import {
   INPUT_RIGHT,
   INPUT_SHIELD,
 } from '../src/engine/inputs.js';
-import { MATCH_PHASE, PLAYER_STATE } from '../src/engine/constants.js';
+import { GAME_MODE, MATCH_PHASE, PLAYER_STATE } from '../src/engine/constants.js';
 import { checksumState, createInitialState } from '../src/engine/state.js';
 import { step } from '../src/engine/simulation.js';
 import { nextRandom } from '../src/engine/prng.js';
@@ -144,4 +144,37 @@ test('engine dynamically supports 4 players without rewriting simulation', () =>
   }
   assert.equal(s.frame, 60);
   assert.equal(s.players.length, 4);
+});
+
+test('horde mode spawns level-1 1HP NPCs, scales waves, and levels up player HP & ATK', () => {
+  let s = createInitialState({ playerCount: 2, seed: 42, gameMode: GAME_MODE.HORDE });
+  assert.equal(s.horde.wave, 1);
+
+  // Advance until first wave-1 NPC spawns
+  for (let f = 0; f < 35; f++) {
+    s = step(s, [INPUT_NONE, INPUT_NONE]);
+  }
+  assert.ok(s.horde.npcs.length >= 1, 'Wave 1 NPC should spawn');
+  assert.equal(s.horde.npcs[0].level, 1);
+  assert.equal(s.horde.npcs[0].maxHp, 1);
+
+  // Simulate clearing wave 1
+  s.horde.enemiesRemainingToSpawn = 0;
+  s.horde.npcs = [];
+  const prevMaxHp = s.players[0].maxHp;
+  const prevAtk = s.players[0].attackBonus;
+
+  s = step(s, [INPUT_NONE, INPUT_NONE]);
+  assert.equal(s.horde.wave, 2);
+  assert.equal(s.players[0].level, 2);
+  assert.ok(s.players[0].maxHp > prevMaxHp, 'Player maxHp should increase on wave up');
+  assert.ok(s.players[0].attackBonus > prevAtk, 'Player attackBonus should increase on wave up');
+
+  // Advance until wave-2 NPC spawns with higher HP
+  for (let f = 0; f < 50; f++) {
+    s = step(s, [INPUT_NONE, INPUT_NONE]);
+  }
+  assert.ok(s.horde.npcs.length >= 1, 'Wave 2 NPC should spawn');
+  assert.equal(s.horde.npcs[0].level, 2);
+  assert.ok(s.horde.npcs[0].maxHp > 1, 'Wave 2 NPC HP should scale above 1');
 });

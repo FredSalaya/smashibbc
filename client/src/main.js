@@ -2,7 +2,11 @@ import { FIXED_DT_MS } from './engine/constants.js';
 import { DEFAULT_STAGE } from './engine/stage.js';
 import { createInitialState } from './engine/state.js';
 import { stepInPlace } from './engine/simulation.js';
-import { CHARACTER_ROSTER, DEFAULT_CHARACTER_IDS } from './characters/roster.js';
+import {
+  CHARACTER_ROSTER,
+  DEFAULT_CHARACTER_IDS,
+  PRELOAD_ASSET_URLS,
+} from './characters/roster.js';
 import { KeyboardInput } from './input/keyboard.js';
 import { PixelRenderer } from './render/renderer.js';
 import { SignalingClient } from './netcode/signaling.js';
@@ -10,7 +14,21 @@ import { WebRTCTransport } from './netcode/webrtc.js';
 import { RollbackManager } from './netcode/rollbackManager.js';
 import { encodeRematchPacket, PACKET_REMATCH } from './netcode/protocol.js';
 
-// DOM Elements
+// ============================================================================
+// Top-level App Screens: Loading -> Clean Menu (Play / Multiplayer) -> Mode
+// ============================================================================
+const appLoading = document.getElementById('app-loading');
+const appLoadFill = document.getElementById('app-load-fill');
+const appLoadStatus = document.getElementById('app-load-status');
+const mainMenu = document.getElementById('main-menu');
+const btnMenuPlay = document.getElementById('btn-menu-play');
+const btnMenuMultiplayer = document.getElementById('btn-menu-multiplayer');
+const adventureShell = document.getElementById('adventure-shell');
+const adventureFrame = document.getElementById('adventure-frame');
+const multiplayerShell = document.getElementById('multiplayer-shell');
+const btnBackHome = document.getElementById('btn-back-home');
+
+// Multiplayer DOM Elements
 const canvas = document.getElementById('game-canvas');
 const lobbyOverlay = document.getElementById('lobby-overlay');
 const btnStartLocal = document.getElementById('btn-start-local');
@@ -29,6 +47,7 @@ const roomCodeDisplay = document.getElementById('room-code-display');
 const roomCodeValue = document.getElementById('room-code-value');
 const lobbyStatus = document.getElementById('lobby-status');
 
+// Populate character selectors dynamically from CHARACTER_ROSTER
 function populateCharacterSelect(selectEl, defaultId) {
   selectEl.innerHTML = '';
   for (const char of CHARACTER_ROSTER) {
@@ -44,22 +63,29 @@ populateCharacterSelect(selectLocalP1, 'samy');
 populateCharacterSelect(selectLocalP2, 'henry');
 populateCharacterSelect(selectOnlineChar, 'samy');
 
-// Default signaling URL: uses env override if provided, else localhost:8080
-const defaultWsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+// Smart default signaling URL:
+// - Uses VITE_SIGNALING_URL when configured in Dokploy
+// - On localhost defaults to ws://localhost:8080
+// - On HTTPS domains defaults to wss://<hostname> (no :8080)
+const isHttps = window.location.protocol === 'https:';
+const isLocalhost =
+  window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
 const defaultServerUrl =
   import.meta.env.VITE_SIGNALING_URL ||
-  `${defaultWsProto}//${window.location.hostname || 'localhost'}:8080`;
+  (isLocalhost ? 'ws://localhost:8080' : `${isHttps ? 'wss:' : 'ws:'}//${window.location.hostname}`);
 inputServerUrl.value = defaultServerUrl;
 
-// Core subsystems
+// Core Multiplayer subsystems
 const renderer = new PixelRenderer(canvas, DEFAULT_STAGE);
 const keyboard = new KeyboardInput();
 
-// Runtime session state
+// App & Multiplayer state
+let activeScreen = 'loading'; // 'loading' | 'menu' | 'adventure' | 'multiplayer'
 let mode = 'idle'; // 'idle' | 'local' | 'online'
 let debugMode = false;
 let localState = createInitialState({ playerCount: 2, seed: 1337 });
 let activeCharacterIds = [...DEFAULT_CHARACTER_IDS];
+let rafId = null;
 
 // Online session state
 let signaling = null;
@@ -68,6 +94,106 @@ let rollback = null;
 let localPlayerId = null;
 let matchSeed = 1337;
 
+// ============================================================================
+// 1. Initial Asset Preloader (caches all 12 sprite sheets cleanly)
+// ============================================================================
+function preloadInitialAssets() {
+  const total = PRELOAD_ASSET_URLS.length;
+  let loaded = 0;
+
+  const updateProgress = () => {
+    const pct = Math.round((loaded / total) * 100);
+    appLoadFill.style.width = `${pct}%`;
+    appLoadStatus.textContent = `Cargando recursos (${loaded}/${total}) — ${pct}%`;
+  };
+
+  updateProgress();
+
+  const promises = PRELOAD_ASSET_URLS.map(
+    (url) =>
+      new Promise((resolve) => {
+        const img = new Image();
+        const done = () => {
+          loaded += 1;
+          updateProgress();
+          resolve();
+        };
+        img.onload = done;
+        img.onerror = done;
+        img.src = url;
+      })
+  );
+
+  Promise.all(promises).then(() => {
+    appLoadStatus.textContent = '¡Listo!';
+    setTimeout(() => {
+      showMainMenu();
+    }, 180);
+  });
+}
+
+// ============================================================================
+// 2. Screen Navigation
+// ============================================================================
+function showMainMenu() {
+  cleanupOnline();
+  stopMultiplayerLoop();
+  mode = 'idle';
+  activeScreen = 'menu';
+
+  // Unmount adventure iframe to stop audio/timers when returning to menu
+  adventureFrame.src = 'about:blank';
+
+  appLoading.classList.add('hidden');
+  adventureShell.classList.add('hidden');
+  multiplayerShell.classList.add('hidden');
+  mainMenu.classList.remove('hidden');
+}
+
+function openAdventureMode() {
+  cleanupOnline();
+  stopMultiplayerLoop();
+  activeScreen = 'adventure';
+
+  mainMenu.classList.add('hidden');
+  multiplayerShell.classList.add('hidden');
+  adventureShell.classList.remove('hidden');
+
+  adventureFrame.src = '/adventure.html';
+  adventureFrame.onload = () => {
+    try {
+      adventureFrame.contentWindow?.focus();
+    } catch {
+      // ignore
+    }
+  };
+}
+
+function openMultiplayerMode() {
+  activeScreen = 'multiplayer';
+  adventureFrame.src = 'about:blank';
+
+  mainMenu.classList.add('hidden');
+  adventureShell.classList.add('hidden');
+  multiplayerShell.classList.remove('hidden');
+
+  showLobby();
+  startMultiplayerLoop();
+}
+
+btnMenuPlay.addEventListener('click', openAdventureMode);
+btnMenuMultiplayer.addEventListener('click', openMultiplayerMode);
+btnBackHome.addEventListener('click', showMainMenu);
+
+window.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'smashibbc:exit-adventure') {
+    showMainMenu();
+  }
+});
+
+// ============================================================================
+// 3. Multiplayer (Smash Local 1v1 + Online WebRTC Rollback)
+// ============================================================================
 function setStatus(text, isError = false) {
   lobbyStatus.textContent = text;
   lobbyStatus.classList.toggle('error', isError);
@@ -253,6 +379,7 @@ selectInputDelay.addEventListener('change', () => {
 });
 
 window.addEventListener('keydown', (e) => {
+  if (activeScreen !== 'multiplayer') return;
   if (e.code === 'F3') {
     e.preventDefault();
     toggleDebug();
@@ -266,12 +393,31 @@ window.addEventListener('keydown', (e) => {
 });
 
 // ============================================================================
-// Fixed-Timestep 60 Hz Simulation Loop + Render Loop
+// Fixed-Timestep 60 Hz Loop (only runs while in Multiplayer screen)
 // ============================================================================
 let lastTimeMs = performance.now();
 let accumulatorMs = 0;
 
+function startMultiplayerLoop() {
+  if (rafId !== null) return;
+  lastTimeMs = performance.now();
+  accumulatorMs = 0;
+  rafId = requestAnimationFrame(gameLoop);
+}
+
+function stopMultiplayerLoop() {
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+}
+
 function gameLoop(nowMs) {
+  if (activeScreen !== 'multiplayer') {
+    rafId = null;
+    return;
+  }
+
   const rawDeltaMs = Math.min(100, Math.max(0, nowMs - lastTimeMs));
   lastTimeMs = nowMs;
 
@@ -297,11 +443,9 @@ function gameLoop(nowMs) {
       },
     });
   } else if (mode === 'online' && rollback) {
-    // Clock synchronization: slightly adjust effective step duration based on frame advantage
     const targetStepMs = Math.max(12, FIXED_DT_MS + rollback.getFrameTimeAdjustmentMs());
     accumulatorMs += rawDeltaMs;
 
-    // Limit max catch-up ticks per RAF to avoid spiral of death
     let steps = 0;
     while (accumulatorMs >= targetStepMs && steps < 4) {
       const localMask = keyboard.sampleOnlineSinglePlayer();
@@ -310,7 +454,6 @@ function gameLoop(nowMs) {
       steps += 1;
     }
 
-    // Render ONLY the final corrected state (never intermediate rollback frames)
     renderer.render(rollback.state, {
       debug: debugMode,
       metrics: rollback.metrics,
@@ -318,11 +461,11 @@ function gameLoop(nowMs) {
       characterIds: activeCharacterIds,
     });
   } else {
-    // Idle backdrop behind lobby
     renderer.render(localState, { debug: debugMode, characterIds: activeCharacterIds });
   }
 
-  requestAnimationFrame(gameLoop);
+  rafId = requestAnimationFrame(gameLoop);
 }
 
-requestAnimationFrame(gameLoop);
+// Kick off initial asset preloading
+preloadInitialAssets();

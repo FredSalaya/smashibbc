@@ -4,6 +4,7 @@ export const PACKET_PING = 2;
 export const PACKET_PONG = 3;
 export const PACKET_CHECKSUM = 4;
 export const PACKET_REMATCH = 5;
+export const PACKET_ADV_JSON = 6;
 
 /**
  * Encodes a redundant window of local inputs for UDP-like resilience:
@@ -67,6 +68,15 @@ export function encodeRematchPacket(seed) {
   return buffer;
 }
 
+export function encodeAdvJsonPacket(payload) {
+  const bytes = new TextEncoder().encode(JSON.stringify(payload));
+  const buffer = new ArrayBuffer(1 + bytes.length);
+  const out = new Uint8Array(buffer);
+  out[0] = PACKET_ADV_JSON;
+  out.set(bytes, 1);
+  return buffer;
+}
+
 export function decodePacket(arrayBuffer) {
   if (!(arrayBuffer instanceof ArrayBuffer) || arrayBuffer.byteLength < 1) {
     return null;
@@ -112,6 +122,15 @@ export function decodePacket(arrayBuffer) {
         type,
         seed: view.getUint32(1, true),
       };
+    }
+
+    case PACKET_ADV_JSON: {
+      try {
+        const text = new TextDecoder().decode(new Uint8Array(arrayBuffer, 1));
+        return { type, payload: JSON.parse(text) };
+      } catch {
+        return null;
+      }
     }
 
     default:

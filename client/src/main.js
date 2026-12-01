@@ -22,7 +22,12 @@ import { PixelRenderer } from './render/renderer.js';
 import { SignalingClient } from './netcode/signaling.js';
 import { WebRTCTransport } from './netcode/webrtc.js';
 import { RollbackManager } from './netcode/rollbackManager.js';
-import { encodeRematchPacket, PACKET_REMATCH } from './netcode/protocol.js';
+import {
+  encodeAdvJsonPacket,
+  encodeRematchPacket,
+  PACKET_ADV_JSON,
+  PACKET_REMATCH,
+} from './netcode/protocol.js';
 
 // ============================================================================
 // Screen Elements
@@ -321,26 +326,49 @@ btnOfflineModeSmash.addEventListener('click', () => setOfflineMode(GAME_MODE.SMA
 btnOfflineModeHorde.addEventListener('click', () => setOfflineMode(GAME_MODE.HORDE));
 
 window.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'smashibbc:exit-adventure') {
+  if (!event.data) return;
+  if (event.data.type === 'smashibbc:exit-adventure') {
+    cleanupOnline();
+    playType = 'idle';
     showScreen('menu');
+  } else if (event.data.type === 'adv:net' && transport?.isOpen()) {
+    transport.sendRaw(encodeAdvJsonPacket(event.data.payload));
   }
 });
 
+function launchAdventureEngine({ mode, charId, partnerId, online = false, role = 'host' }) {
+  const qs = new URLSearchParams({
+    mode,
+    char: charId || 'samy',
+    partner: partnerId || 'henry',
+    online: online ? '1' : '0',
+    role,
+  });
+  showScreen('adventure');
+  adventureFrame.src = `/adventure.html?${qs.toString()}`;
+  adventureFrame.onload = () => {
+    try {
+      adventureFrame.contentWindow?.focus();
+    } catch {
+      // ignore
+    }
+  };
+}
+
 // ============================================================================
-// 3. Offline Match (PC)
+// 3. Offline Match (PC) — Uses exact HD adventure.html engine
 // ============================================================================
 btnStartLocal.addEventListener('click', () => {
   cleanupOnline();
   playType = 'local';
   activeGameMode = selectedOfflineMode;
-  activeCharacterIds = [selectLocalP1.value || 'samy', selectLocalP2.value || 'henry'];
-  localState = createInitialState({
-    playerCount: 2,
-    seed: 1337,
-    gameMode: activeGameMode,
+  launchAdventureEngine({
+    mode: activeGameMode,
+    charId: selectLocalP1.value || 'samy',
+    partnerId: selectLocalP2.value || 'henry',
+    online: false,
+    role: 'host',
   });
-  showScreen('arena');
-  startLoop();
 });
 
 // ============================================================================
@@ -413,10 +441,28 @@ function startOnlineSession(action) {
       isInitiator,
       onOpen: () => {
         playType = 'online';
-        showScreen('arena');
-        startLoop();
+        const myChar = activeCharacterIds[localPlayerId] || selectOnlineChar.value || 'samy';
+        const peerChar = activeCharacterIds[remotePlayerId] || 'henry';
+        launchAdventureEngine({
+          mode: activeGameMode,
+          charId: myChar,
+          partnerId: peerChar,
+          online: true,
+          role: isInitiator ? 'host' : 'guest',
+        });
       },
       onPacket: (packet) => {
+        if (packet.type === PACKET_ADV_JSON && packet.payload) {
+          try {
+            adventureFrame.contentWindow?.postMessage(
+              { type: 'adv:remote', payload: packet.payload },
+              '*'
+            );
+          } catch {
+            // ignore
+          }
+          return;
+        }
         if (packet.type === PACKET_REMATCH) {
           rollback?.reset(packet.seed);
           return;
@@ -427,7 +473,7 @@ function startOnlineSession(action) {
         rollback?.setPing(pingMs);
       },
       onClose: () => {
-        if (activeScreen === 'arena' && playType === 'online') {
+        if (activeScreen === 'adventure' && playType === 'online') {
           cleanupOnline();
           showScreen('mpOnline');
         }
@@ -442,7 +488,7 @@ function startOnlineSession(action) {
   });
 
   signaling.on('peer_left', () => {
-    if (activeScreen === 'arena' && playType === 'online') {
+    if ((activeScreen === 'arena' || activeScreen === 'adventure') && playType === 'online') {
       cleanupOnline();
       showScreen('mpOnline');
     }

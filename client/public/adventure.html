@@ -271,6 +271,7 @@
     <canvas id="game-canvas" width="960" height="540"></canvas>
 
     <div id="top-bar">
+      <button id="btn-fullscreen" class="pixel-btn" title="Pantalla completa horizontal" onclick="(async () => { try { if (!document.fullscreenElement) { await document.documentElement.requestFullscreen(); await screen.orientation?.lock?.('landscape'); } else { await document.exitFullscreen(); } } catch {} })()">⛶</button>
       <button id="btn-home" class="pixel-btn" title="Volver al selector Play / Multiplayer" onclick="window.parent && window.parent !== window ? window.parent.postMessage({ type: 'smashibbc:exit-adventure' }, '*') : (window.location.href = '/')">← INICIO</button>
       <button id="btn-mute" class="pixel-btn" title="Silenciar / Activar sonido">SONIDO: ON</button>
       <button id="btn-menu" class="pixel-btn hidden" title="Volver al menú">MENÚ</button>
@@ -424,7 +425,73 @@
         }
       };
       const CHARACTER_LIST = [CHARACTERS.samy, CHARACTERS.henry, CHARACTERS.gatito];
-      let currentCharacter = CHARACTERS.samy;
+
+      // =========================================================
+      // CONFIGURACIÓN DE MODO (AVENTURA / HORDA CO-OP / SMASH PVP)
+      // =========================================================
+      const urlParams = new URLSearchParams(window.location.search);
+      const APP_MODE = urlParams.get('mode') || 'adventure'; // 'adventure' | 'horde' | 'smash'
+      const IS_MULTIPLAYER = APP_MODE === 'horde' || APP_MODE === 'smash';
+      const IS_ONLINE = urlParams.get('online') === '1';
+      const MP_ROLE = urlParams.get('role') || 'host'; // 'host' | 'guest'
+      const INITIAL_CHAR_ID = urlParams.get('char') || 'samy';
+      const PARTNER_CHAR_ID = urlParams.get('partner') || 'henry';
+
+      let currentCharacter = CHARACTERS[INITIAL_CHAR_ID] || CHARACTERS.samy;
+      const partnerCharacter = CHARACTERS[PARTNER_CHAR_ID] || CHARACTERS.henry;
+
+      const HORDE_INTERMISSION_FRAMES = 270; // 4.5s de respiro entre hordas
+      const hordeState = {
+        wave: 1,
+        toSpawn: 3,
+        spawnCd: 55,
+        intermission: 0,
+        totalKills: 0,
+        bannerFrames: 95,
+        nextId: 1
+      };
+
+      const partner = {
+        active: IS_MULTIPLAYER,
+        charId: partnerCharacter.id,
+        x: MP_ROLE === 'guest' ? 100 : (APP_MODE === 'smash' ? 320 : 155),
+        y: 208,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        targetX: MP_ROLE === 'guest' ? 100 : (APP_MODE === 'smash' ? 320 : 155),
+        targetY: 208,
+        targetZ: 0,
+        facing: APP_MODE === 'smash' ? -1 : 1,
+        hp: partnerCharacter.maxHp || 100,
+        maxHp: partnerCharacter.maxHp || 100,
+        level: 1,
+        attackBonus: 0,
+        onGround: true,
+        action: 'idle',
+        animRow: 0,
+        animFrame: 0,
+        animTimer: 0,
+        attackTimer: 0,
+        attackDuration: 16,
+        attackCooldown: 0,
+        attackRow: 0,
+        attackHitApplied: false,
+        hurtTimer: 0,
+        hurtRow: 0,
+        knockdownState: '',
+        guardTimer: 0,
+        blockFlash: 0,
+        hitFlash: 0,
+        invulnTimer: 0
+      };
+
+      function postNetPayload(payload) {
+        if (IS_ONLINE && window.parent && window.parent !== window) {
+          window.parent.postMessage({ type: 'adv:net', payload }, '*');
+        }
+      }
 
       // =========================================================
       // SISTEMA DE PANTALLA DE CARGA (PRECARGA DE TODOS LOS SPRITES)
@@ -448,6 +515,9 @@
           if (loadingScreenEl) {
             loadingScreenEl.classList.add('fade-out');
             setTimeout(() => { loadingScreenEl.style.display = 'none'; }, 380);
+          }
+          if (IS_MULTIPLAYER && gameState === STATE.MENU) {
+            startGame();
           }
         }, delay);
       }
@@ -771,8 +841,10 @@
       resetVehicles();
 
       // Fábrica de enemigos NPC (Chakal)
-      function createEnemy({ x, y, facing = -1 }) {
+      function createEnemy({ x, y, facing = -1, hp = 100, level = 1, id = 0 }) {
         return {
+          id,
+          level,
           name: 'Chakal',
           x,
           y,
@@ -781,8 +853,8 @@
           vy: 0,
           vz: 0,
           facing,
-          hp: 100,
-          maxHp: 100,
+          hp,
+          maxHp: hp,
           state: 'idle', // 'idle' | 'walk' | 'run' | 'attack_punch' | 'attack_kick' | 'hurt' | 'ko'
           animRow: 0,
           animFrame: 0,
@@ -799,11 +871,22 @@
       const enemies = [];
       function resetEnemies() {
         enemies.length = 0;
-        // Más espacio inicial en La Deportiva: Chakal 1 espera en el estacionamiento
+        if (APP_MODE === 'smash') {
+          return; // PvP puro sin Chakales
+        }
+        if (APP_MODE === 'horde') {
+          hordeState.wave = 1;
+          hordeState.toSpawn = 3;
+          hordeState.spawnCd = 55;
+          hordeState.intermission = 0;
+          hordeState.totalKills = 0;
+          hordeState.bannerFrames = 95;
+          hordeState.nextId = 1;
+          return;
+        }
+        // Modo Aventura original: 3 Chakales en el mapa
         enemies.push(createEnemy({ x: 560, y: 205, facing: -1 }));
-        // Chakal 2: entrada al Monumento a los Niños Héroes
         enemies.push(createEnemy({ x: 1120, y: 205, facing: -1 }));
-        // Chakal 3: zona de Murales / Infonavit Deportiva
         enemies.push(createEnemy({ x: 1950, y: 204, facing: -1 }));
       }
       resetEnemies();
@@ -867,6 +950,8 @@
         facing: 1, // 1 derecha, -1 izquierda
         hp: 100,
         maxHp: 100,
+        level: 1,
+        attackBonus: 0,
         hurtTimer: 0,
         hurtDuration: 16,
         hurtRow: 0,        // 0: daño superior, 1: daño inferior, 2: volando/acostada, 3: levantándose
@@ -896,15 +981,39 @@
       };
 
       function resetPlayer() {
-        player.x = 100;
+        player.x = IS_MULTIPLAYER && MP_ROLE === 'guest'
+          ? (APP_MODE === 'smash' ? 320 : 155)
+          : 100;
         player.y = 208;
         player.z = 0;
         player.vx = 0;
         player.vy = 0;
         player.vz = 0;
-        player.facing = 1;
+        player.facing = (APP_MODE === 'smash' && MP_ROLE === 'guest') ? -1 : 1;
         player.hp = currentCharacter.maxHp || 100;
         player.maxHp = currentCharacter.maxHp || 100;
+        player.level = 1;
+        player.attackBonus = 0;
+        if (partner.active) {
+          partner.x = MP_ROLE === 'guest' ? 100 : (APP_MODE === 'smash' ? 320 : 155);
+          partner.y = 208;
+          partner.z = 0;
+          partner.targetX = partner.x;
+          partner.targetY = partner.y;
+          partner.targetZ = 0;
+          partner.vx = 0;
+          partner.vy = 0;
+          partner.vz = 0;
+          partner.facing = APP_MODE === 'smash' && MP_ROLE !== 'guest' ? -1 : 1;
+          partner.hp = partnerCharacter.maxHp || 100;
+          partner.maxHp = partnerCharacter.maxHp || 100;
+          partner.level = 1;
+          partner.attackBonus = 0;
+          partner.action = 'idle';
+          partner.attackTimer = 0;
+          partner.hurtTimer = 0;
+          partner.knockdownState = '';
+        }
         player.hurtTimer = 0;
         player.hurtDuration = 16;
         player.hurtRow = 0;
@@ -1250,10 +1359,14 @@
         enemies.forEach((en) => {
           if (en.state === 'ko') return;
           if (checkAttackVsCharacter(playerAtkBox, en)) {
-            en.hp = Math.max(0, en.hp - atkInfo.dmg);
+            const totalDmg = atkInfo.dmg + (APP_MODE === 'horde' ? (player.attackBonus || 0) : 0);
+            const pushDir = en.x >= player.x ? 1 : -1;
+            if (IS_ONLINE && MP_ROLE === 'guest' && APP_MODE === 'horde') {
+              postNetPayload({ kind: 'hitEnemy', enemyId: en.id, dmg: totalDmg, pushDir, kbX: atkInfo.kbX, kbZ: atkInfo.kbZ });
+            }
+            en.hp = Math.max(0, en.hp - totalDmg);
             en.hitFlash = 7;
             en.facing = player.x >= en.x ? 1 : -1;
-            const pushDir = en.x >= player.x ? 1 : -1;
             screenShake = attackType === 'attack_low' || attackType === 'attack_up' ? 8 : 5;
             spawnCarDebris(en.x, en.y, en.z + 18, pushDir, 1);
 
@@ -1282,6 +1395,32 @@
             }
           }
         });
+
+        // En modo SMASH PvP: los golpes conectan entre los dos jugadores con el balance de NIVELES_DE_PODER.md
+        if (APP_MODE === 'smash' && partner.active && partner.hp > 0 && partner.invulnTimer <= 0) {
+          if (checkAttackVsCharacter(playerAtkBox, partner)) {
+            const pushDir = partner.x >= player.x ? 1 : -1;
+            screenShake = attackType === 'attack_low' || attackType === 'attack_up' ? 8 : 5;
+            spawnCarDebris(partner.x, partner.y, partner.z + 18, pushDir, 1);
+            sfxHitEnemy();
+            if (IS_ONLINE) {
+              postNetPayload({
+                kind: 'hitPartner',
+                dmg: atkInfo.dmg,
+                knockDir: pushDir,
+                hitZone: atkInfo.targetZone
+              });
+            } else {
+              partner.hp = Math.max(0, partner.hp - atkInfo.dmg);
+              partner.hitFlash = 7;
+              partner.hurtTimer = 16;
+              partner.hurtRow = atkInfo.targetZone === 'lower' ? 1 : 0;
+              partner.vx = pushDir * atkInfo.kbX;
+              partner.vz = Math.max(partner.vz, atkInfo.kbZ);
+              if (partner.hp <= 0) sfxKO();
+            }
+          }
+        }
       }
 
       function damagePlayer(dmg, knockDir, hitZone = 'upper') {
@@ -3116,6 +3255,335 @@
                 }
 
                 if (zoneBannerTimer > 0) zoneBannerTimer--;
+
+                // =========================================================
+                // MULTIPLAYER (COMPAÑERO P2 + HORDA CON PAUSA + SYNC ONLINE)
+                // =========================================================
+                if (IS_MULTIPLAYER) {
+                  updateMultiplayerAndHorde();
+                }
+              }
+
+              // Controles Offline P2 (Flechas + J golpe + Enter saltar)
+              const p2Keys = { left: false, right: false, up: false, down: false };
+              if (IS_MULTIPLAYER && !IS_ONLINE) {
+                window.addEventListener('keydown', (e) => {
+                  if (e.code === 'ArrowLeft') p2Keys.left = true;
+                  if (e.code === 'ArrowRight') p2Keys.right = true;
+                  if (e.code === 'ArrowUp') p2Keys.up = true;
+                  if (e.code === 'ArrowDown') p2Keys.down = true;
+                  if (e.code === 'Enter' && partner.onGround && partner.hp > 0) {
+                    partner.vz = 4.9;
+                    partner.onGround = false;
+                    partner.action = 'jump';
+                    partner.animRow = 3;
+                    partner.animFrame = 0;
+                    sfxJump();
+                  }
+                  if (e.code === 'KeyJ' && partner.attackCooldown <= 0 && partner.hp > 0) {
+                    partner.attackTimer = 16;
+                    partner.attackDuration = 16;
+                    partner.attackCooldown = 18;
+                    partner.attackRow = p2Keys.up ? 4 : (p2Keys.down ? 3 : (p2Keys.left || p2Keys.right ? 1 : 0));
+                    partner.attackHitApplied = false;
+                    partner.animFrame = 0;
+                    sfxAttack();
+                  }
+                });
+                window.addEventListener('keyup', (e) => {
+                  if (e.code === 'ArrowLeft') p2Keys.left = false;
+                  if (e.code === 'ArrowRight') p2Keys.right = false;
+                  if (e.code === 'ArrowUp') p2Keys.up = false;
+                  if (e.code === 'ArrowDown') p2Keys.down = false;
+                });
+              }
+
+              // Recepción de paquetes del compañero desde parent (main.js -> WebRTC/WS Relay)
+              window.addEventListener('message', (event) => {
+                if (!event.data || event.data.type !== 'adv:remote') return;
+                const msg = event.data.payload;
+                if (!msg || !msg.kind) return;
+
+                if (msg.kind === 'hero') {
+                  partner.targetX = msg.x;
+                  partner.targetY = msg.y;
+                  partner.targetZ = msg.z;
+                  partner.facing = msg.facing;
+                  partner.hp = msg.hp;
+                  partner.maxHp = msg.maxHp;
+                  partner.level = msg.level || 1;
+                  partner.action = msg.action || 'idle';
+                  partner.animRow = msg.animRow || 0;
+                  partner.animFrame = msg.animFrame || 0;
+                  partner.attackTimer = msg.attackTimer || 0;
+                  partner.attackRow = msg.attackRow || 0;
+                  partner.hurtTimer = msg.hurtTimer || 0;
+                  partner.hurtRow = msg.hurtRow || 0;
+                  partner.knockdownState = msg.knockdownState || '';
+                  partner.guardTimer = msg.guardTimer || 0;
+                  partner.blockFlash = msg.blockFlash || 0;
+                  partner.hitFlash = msg.hitFlash || 0;
+                  partner.invulnTimer = msg.invulnTimer || 0;
+                } else if (msg.kind === 'hitPartner' && APP_MODE === 'smash') {
+                  damagePlayer(msg.dmg || 14, msg.knockDir || 1, msg.hitZone || 'upper');
+                } else if (msg.kind === 'hitEnemy' && APP_MODE === 'horde' && MP_ROLE === 'host') {
+                  const en = enemies.find((e) => e.id === msg.enemyId && e.state !== 'ko');
+                  if (en) {
+                    en.hp = Math.max(0, en.hp - (msg.dmg || 10));
+                    en.hitFlash = 7;
+                    const pushDir = msg.pushDir || 1;
+                    spawnCarDebris(en.x, en.y, en.z + 18, pushDir, 1);
+                    if (en.hp <= 0) {
+                      en.state = 'ko';
+                      en.useCombatSheet = true;
+                      en.animRow = 3;
+                      en.animFrame = 0;
+                      en.stateDuration = 28;
+                      en.stateTimer = 28;
+                      en.vx = pushDir * 3.8;
+                      en.vz = 3.6;
+                      sfxKO();
+                    } else {
+                      en.state = 'hurt';
+                      en.useCombatSheet = true;
+                      en.animRow = 2;
+                      en.animFrame = 0;
+                      en.stateDuration = 14;
+                      en.stateTimer = 14;
+                      en.vx = pushDir * (msg.kbX || 2.5);
+                      en.vz = Math.max(en.vz, msg.kbZ || 0.5);
+                      sfxHitEnemy();
+                    }
+                  }
+                } else if (msg.kind === 'horde' && APP_MODE === 'horde' && MP_ROLE === 'guest') {
+                  hordeState.wave = msg.wave;
+                  hordeState.intermission = msg.intermission;
+                  hordeState.totalKills = msg.totalKills;
+                  hordeState.bannerFrames = msg.bannerFrames;
+                  hordeState.toSpawn = msg.toSpawn;
+                  enemies.length = 0;
+                  (msg.enemies || []).forEach((se) => {
+                    const en = createEnemy({ x: se.x, y: se.y, facing: se.facing, hp: se.maxHp, level: se.level, id: se.id });
+                    en.z = se.z;
+                    en.hp = se.hp;
+                    en.state = se.state;
+                    en.animRow = se.animRow;
+                    en.animFrame = se.animFrame;
+                    en.useCombatSheet = !!se.useCombatSheet;
+                    en.hitFlash = se.hitFlash || 0;
+                    enemies.push(en);
+                  });
+                } else if (msg.kind === 'levelUp' && APP_MODE === 'horde') {
+                  if (player.hp > 0) {
+                    player.level += 1;
+                    player.maxHp += 15;
+                    player.hp = Math.min(player.maxHp, player.hp + 25);
+                    player.attackBonus += 3;
+                  }
+                }
+              });
+
+              function updateMultiplayerAndHorde() {
+                // 1. Actualizar al compañero (Online interpolado o Offline PC teclado)
+                if (IS_ONLINE) {
+                  partner.x += (partner.targetX - partner.x) * 0.45;
+                  partner.y += (partner.targetY - partner.y) * 0.45;
+                  partner.z += (partner.targetZ - partner.z) * 0.45;
+                  if (frameCount % 2 === 0) {
+                    postNetPayload({
+                      kind: 'hero',
+                      x: Math.round(player.x * 10) / 10,
+                      y: Math.round(player.y * 10) / 10,
+                      z: Math.round(player.z * 10) / 10,
+                      facing: player.facing,
+                      hp: player.hp,
+                      maxHp: player.maxHp,
+                      level: player.level,
+                      action: player.action,
+                      animRow: player.animRow,
+                      animFrame: player.animFrame,
+                      attackTimer: player.attackTimer,
+                      attackRow: player.attackRow,
+                      hurtTimer: player.hurtTimer,
+                      hurtRow: player.hurtRow,
+                      knockdownState: player.knockdownState,
+                      guardTimer: player.guardTimer,
+                      blockFlash: player.blockFlash,
+                      hitFlash: player.hitFlash,
+                      invulnTimer: player.invulnTimer
+                    });
+                  }
+                } else {
+                  // Offline PC: P2 local
+                  if (partner.attackCooldown > 0) partner.attackCooldown--;
+                  if (partner.hitFlash > 0) partner.hitFlash--;
+                  if (partner.hurtTimer > 0) partner.hurtTimer--;
+                  if (partner.hp > 0) {
+                    const spd = 2.1 * (partnerCharacter.speedMult || 1);
+                    let dx = (p2Keys.right ? 1 : 0) - (p2Keys.left ? 1 : 0);
+                    let dy = (p2Keys.down ? 1 : 0) - (p2Keys.up ? 1 : 0);
+                    if (partner.attackTimer > 0) {
+                      partner.attackTimer--;
+                      partner.animFrame = Math.min(3, Math.floor((1 - partner.attackTimer / partner.attackDuration) * 4));
+                      if (!partner.attackHitApplied && partner.animFrame >= 1) {
+                        partner.attackHitApplied = true;
+                        const p2Box = {
+                          x: partner.x + partner.facing * 26,
+                          y: partner.y,
+                          halfW: 28,
+                          depth: 18,
+                          zMin: partner.z,
+                          zMax: partner.z + 48,
+                          targetZone: 'both'
+                        };
+                        const p2Dmg = 16 + (APP_MODE === 'horde' ? partner.attackBonus : 0);
+                        if (APP_MODE === 'smash' && player.hp > 0 && checkAttackVsCharacter(p2Box, player)) {
+                          damagePlayer(p2Dmg, partner.facing, 'upper');
+                        } else if (APP_MODE === 'horde') {
+                          enemies.forEach((en) => {
+                            if (en.state !== 'ko' && checkAttackVsCharacter(p2Box, en)) {
+                              en.hp = Math.max(0, en.hp - p2Dmg);
+                              en.hitFlash = 7;
+                              spawnCarDebris(en.x, en.y, en.z + 18, partner.facing, 1);
+                              if (en.hp <= 0) {
+                                en.state = 'ko';
+                                en.useCombatSheet = true;
+                                en.animRow = 3;
+                                en.animFrame = 0;
+                                en.stateDuration = 28;
+                                en.stateTimer = 28;
+                                en.vx = partner.facing * 3.8;
+                                en.vz = 3.6;
+                                sfxKO();
+                              } else {
+                                en.state = 'hurt';
+                                en.useCombatSheet = true;
+                                en.animRow = 2;
+                                en.animFrame = 0;
+                                en.stateDuration = 14;
+                                en.stateTimer = 14;
+                                en.vx = partner.facing * 2.8;
+                                sfxHitEnemy();
+                              }
+                            }
+                          });
+                        }
+                      }
+                    } else {
+                      if (dx !== 0) partner.facing = dx;
+                      partner.x = Math.max(24, Math.min(WORLD_W - 24, partner.x + dx * spd + partner.vx));
+                      partner.y = Math.max(176, Math.min(256, partner.y + dy * 1.4));
+                      partner.vx *= 0.8;
+                      if (!partner.onGround) {
+                        partner.z += partner.vz;
+                        partner.vz -= 0.28;
+                        if (partner.z <= 0) {
+                          partner.z = 0;
+                          partner.vz = 0;
+                          partner.onGround = true;
+                        }
+                      }
+                      partner.animRow = !partner.onGround ? 3 : (dx !== 0 || dy !== 0 ? 1 : 0);
+                      partner.animFrame = Math.floor(frameCount / 6) % 8;
+                    }
+                  }
+                }
+
+                // 2. Gestor de Hordas (corre en Host en Online, o local en Offline)
+                if (APP_MODE === 'horde' && (!IS_ONLINE || MP_ROLE === 'host')) {
+                  if (hordeState.bannerFrames > 0) hordeState.bannerFrames--;
+
+                  // Limpiar enemigos KO que ya terminaron animación
+                  for (let i = enemies.length - 1; i >= 0; i--) {
+                    if (enemies[i].state === 'ko' && enemies[i].stateTimer <= 1) {
+                      enemies.splice(i, 1);
+                      hordeState.totalKills += 1;
+                    }
+                  }
+
+                  if (hordeState.intermission > 0) {
+                    hordeState.intermission--;
+                    if (hordeState.intermission === 0) {
+                      hordeState.wave += 1;
+                      hordeState.toSpawn = 2 + hordeState.wave;
+                      hordeState.spawnCd = 45;
+                      hordeState.bannerFrames = 95;
+                    }
+                  } else {
+                    const aliveCount = enemies.filter((e) => e.state !== 'ko').length;
+                    if (hordeState.toSpawn > 0) {
+                      if (hordeState.spawnCd > 0) {
+                        hordeState.spawnCd--;
+                      } else if (aliveCount < 4) {
+                        const wave = hordeState.wave;
+                        const fromRight = (hordeState.nextId % 2) === 1;
+                        const spawnX = Math.max(
+                          30,
+                          Math.min(WORLD_W - 30, fromRight ? cameraX + NATIVE_W + 24 : cameraX - 24)
+                        );
+                        const spawnY = 194 + ((hordeState.nextId * 17) % 36);
+                        const npcHp = wave === 1 ? 1 : 1 + (wave - 1) * 18;
+                        enemies.push(
+                          createEnemy({
+                            x: spawnX,
+                            y: spawnY,
+                            facing: fromRight ? -1 : 1,
+                            hp: npcHp,
+                            level: wave,
+                            id: hordeState.nextId++
+                          })
+                        );
+                        hordeState.toSpawn--;
+                        hordeState.spawnCd = Math.max(46, 100 - wave * 5);
+                      }
+                    } else if (aliveCount === 0 && enemies.length === 0) {
+                      // Oleada superada -> pausa de respiro de 4.5s + subir vida y ataque!
+                      hordeState.intermission = HORDE_INTERMISSION_FRAMES;
+                      if (player.hp > 0) {
+                        player.level += 1;
+                        player.maxHp += 15;
+                        player.hp = Math.min(player.maxHp, player.hp + 25);
+                        player.attackBonus += 3;
+                      }
+                      if (!IS_ONLINE && partner.hp > 0) {
+                        partner.level += 1;
+                        partner.maxHp += 15;
+                        partner.hp = Math.min(partner.maxHp, partner.hp + 25);
+                        partner.attackBonus += 3;
+                      }
+                      if (IS_ONLINE) {
+                        postNetPayload({ kind: 'levelUp' });
+                      }
+                    }
+                  }
+
+                  // Sincronizar horda hacia el Guest (~15 Hz)
+                  if (IS_ONLINE && frameCount % 4 === 0) {
+                    postNetPayload({
+                      kind: 'horde',
+                      wave: hordeState.wave,
+                      intermission: hordeState.intermission,
+                      totalKills: hordeState.totalKills,
+                      bannerFrames: hordeState.bannerFrames,
+                      toSpawn: hordeState.toSpawn,
+                      enemies: enemies.map((e) => ({
+                        id: e.id,
+                        level: e.level || 1,
+                        x: Math.round(e.x),
+                        y: Math.round(e.y),
+                        z: Math.round(e.z),
+                        facing: e.facing,
+                        hp: e.hp,
+                        maxHp: e.maxHp,
+                        state: e.state,
+                        animRow: e.animRow,
+                        animFrame: e.animFrame,
+                        useCombatSheet: e.useCombatSheet,
+                        hitFlash: e.hitFlash
+                      }))
+                    });
+                  }
+                }
               }
 
               // =========================================================
@@ -3577,6 +4045,60 @@
                 drawHitZonesDebug(player, Math.floor(cameraX));
               }
 
+              // Dibuja al compañero (P2) en HD usando exactamente las mismas hojas de sprites y smear frames
+              function drawPartnerHD(camX) {
+                if (!partner.active) return;
+                const worldScreenX = Math.floor(partner.x - camX);
+                const worldScreenY = Math.floor(partner.y);
+                const sx = Math.floor(worldScreenX * SCALE);
+                const sy = Math.floor(worldScreenY * SCALE);
+                const zOffset = Math.floor(partner.z * SCALE);
+
+                const shadowScale = Math.max(0.45, 1 - partner.z / 75);
+                const sw = Math.floor(54 * shadowScale);
+                const sh = Math.floor(12 * shadowScale);
+                px(ctx, sx - sw / 2, sy - 6, sw, sh, PAL.shadowTint);
+
+                const sprites = CHAR_SPRITES[partner.charId] || getHeroSprites();
+                if (!sprites || !sprites.moveReady) return;
+
+                const isHurtVisual = (partner.hurtTimer > 0 || partner.knockdownState !== '' || partner.hp <= 0) && sprites.hurtReady;
+                const isAttacking = !isHurtVisual && partner.attackTimer > 0 && sprites.attackReady;
+                const useLargeCell = isHurtVisual || isAttacking;
+                const activeImg = isHurtVisual ? sprites.hurt : (isAttacking ? sprites.attack : sprites.move);
+                const frameW = useLargeCell ? ATTACK_FRAME_W : SPRITE_FRAME_W;
+                const frameH = useLargeCell ? ATTACK_FRAME_H : SPRITE_FRAME_H;
+                const drawW = useLargeCell ? ATTACK_DRAW_W_HD : SPRITE_DRAW_W_HD;
+                const drawH = useLargeCell ? ATTACK_DRAW_H_HD : SPRITE_DRAW_H_HD;
+                const footOff = useLargeCell ? ATTACK_FOOT_OFFSET_HD : SPRITE_FOOT_OFFSET_HD;
+
+                const srcX = partner.animFrame * frameW;
+                const srcY = (isHurtVisual ? partner.hurtRow : (isAttacking ? partner.attackRow : partner.animRow)) * frameH;
+                const drawX = Math.floor(sx - drawW / 2);
+                const drawY = Math.floor(sy - footOff - zOffset);
+
+                ctx.save();
+                if (partner.facing < 0) {
+                  ctx.translate(sx, 0);
+                  ctx.scale(-1, 1);
+                  ctx.drawImage(activeImg, srcX, srcY, frameW, frameH, Math.floor(-drawW / 2), drawY, drawW, drawH);
+                } else {
+                  ctx.drawImage(activeImg, srcX, srcY, frameW, frameH, drawX, drawY, drawW, drawH);
+                }
+                ctx.restore();
+
+                // Etiqueta discreta del compañero (P2 / P1)
+                const label = (MP_ROLE === 'guest' ? 'P1 ' : 'P2 ') + partnerCharacter.name.toUpperCase();
+                ctx.save();
+                ctx.textAlign = 'center';
+                ctx.font = 'bold 11px monospace';
+                ctx.fillStyle = '#090a12';
+                ctx.fillText(label, sx + 1, sy - zOffset - 122);
+                ctx.fillStyle = '#38bdf8';
+                ctx.fillText(label, sx, sy - zOffset - 123);
+                ctx.restore();
+              }
+
               function drawHUD() {
                 px(ctx, 0, 0, NATIVE_W, 26, 'rgba(13, 15, 28, 0.92)');
                 px(ctx, 0, 25, NATIVE_W, 1, '#3f476e');
@@ -3606,6 +4128,87 @@
                 ctx.fillStyle = '#93c5fd';
                 ctx.font = 'bold 8px monospace';
                 ctx.fillText('ACCIÓN: ' + getActionLabel(), 228, 16);
+
+                // Barra de vida del compañero (derecha) en modo Multiplayer
+                if (partner.active) {
+                  const p2Name = partnerCharacter.name.toUpperCase();
+                  ctx.fillStyle = '#38bdf8';
+                  ctx.font = 'bold 8px monospace';
+                  ctx.textAlign = 'right';
+                  ctx.fillText(p2Name + ' HP ' + partner.hp, NATIVE_W - 8, 10);
+                  ctx.textAlign = 'left';
+                  const p2X = NATIVE_W - 100, p2Y = 14, p2W = 92;
+                  const p2Ratio = Math.max(0, partner.hp / Math.max(1, partner.maxHp));
+                  px(ctx, p2X - 1, p2Y - 1, p2W + 2, 7, '#090a12');
+                  px(ctx, p2X, p2Y, p2W, 5, '#1e293b');
+                  px(ctx, p2X, p2Y, Math.floor(p2W * p2Ratio), 5, '#38bdf8');
+                }
+
+                // HUD de Horda (Nivel, Restantes, Nivel/ATK jugador y pausa de respiro entre hordas)
+                if (APP_MODE === 'horde') {
+                  const remaining = hordeState.toSpawn + enemies.filter((e) => e.state !== 'ko').length;
+                  ctx.fillStyle = '#ffd147';
+                  ctx.font = 'bold 8px monospace';
+                  ctx.textAlign = 'center';
+                  ctx.fillText(
+                    `HORDA NV.${hordeState.wave} | RESTAN:${remaining} | KO:${hordeState.totalKills} | NV.${player.level} +${player.attackBonus}ATK`,
+                    NATIVE_W / 2,
+                    36
+                  );
+                  ctx.textAlign = 'left';
+
+                  if (hordeState.intermission > 0) {
+                    const secs = Math.ceil(hordeState.intermission / 60);
+                    ctx.save();
+                    px(ctx, 84, 62, 312, 42, 'rgba(13, 15, 28, 0.92)');
+                    ctx.strokeStyle = '#22c55e';
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(84, 62, 312, 42);
+                    ctx.textAlign = 'center';
+                    ctx.fillStyle = '#86efac';
+                    ctx.font = 'bold 10px monospace';
+                    ctx.fillText(`¡OLEADA ${hordeState.wave} SUPERADA!  +15 HP  +3 ATK`, NATIVE_W / 2, 79);
+                    ctx.fillStyle = '#ffd147';
+                    ctx.font = 'bold 9px monospace';
+                    ctx.fillText(`Respira... Horda ${hordeState.wave + 1} en ${secs}s`, NATIVE_W / 2, 95);
+                    ctx.restore();
+                  } else if (hordeState.bannerFrames > 0) {
+                    ctx.save();
+                    px(ctx, 110, 62, 260, 32, 'rgba(13, 15, 28, 0.9)');
+                    ctx.strokeStyle = '#ffd147';
+                    ctx.lineWidth = 1;
+                    ctx.strokeRect(110.5, 62.5, 259, 31);
+                    ctx.textAlign = 'center';
+                    ctx.fillStyle = '#ffd147';
+                    ctx.font = 'bold 11px monospace';
+                    ctx.fillText(`HORDA NIVEL ${hordeState.wave}`, NATIVE_W / 2, 77);
+                    ctx.fillStyle = '#e2e8f0';
+                    ctx.font = 'bold 7px monospace';
+                    ctx.fillText(
+                      hordeState.wave === 1 ? 'NPCs Nivel 1 (1 HP) — ¡A pelear!' : 'Enemigos más fuertes — ¡Cuidado con los autos!',
+                      NATIVE_W / 2,
+                      89
+                    );
+                    ctx.restore();
+                  }
+                }
+
+                // Banner de victoria en SMASH PvP
+                if (APP_MODE === 'smash' && partner.active && partner.hp <= 0 && player.hp > 0) {
+                  ctx.save();
+                  px(ctx, 90, 96, 300, 44, 'rgba(13, 15, 28, 0.94)');
+                  ctx.strokeStyle = '#ffd147';
+                  ctx.lineWidth = 2;
+                  ctx.strokeRect(90, 96, 300, 44);
+                  ctx.textAlign = 'center';
+                  ctx.fillStyle = '#ffd147';
+                  ctx.font = 'bold 14px monospace';
+                  ctx.fillText(`¡${currentCharacter.name.toUpperCase()} GANA!`, NATIVE_W / 2, 116);
+                  ctx.fillStyle = '#e2e8f0';
+                  ctx.font = 'bold 8px monospace';
+                  ctx.fillText('Presiona R para revancha', NATIVE_W / 2, 132);
+                  ctx.restore();
+                }
 
                 if (player.hp <= 0) {
                   ctx.save();
@@ -3788,6 +4391,9 @@
                 enemies.forEach((en) => {
                   actors.push({ sortY: en.y, draw: () => drawEnemyHD(en, camX) });
                 });
+                if (partner.active) {
+                  actors.push({ sortY: partner.y, draw: () => drawPartnerHD(camX) });
+                }
                 actors.push({ sortY: player.y, draw: () => drawHeroHD(screenX, screenY) });
 
                 actors.sort((a, b) => a.sortY - b.sortY);

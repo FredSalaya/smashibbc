@@ -10,6 +10,9 @@ import {
   DOUBLE_JUMP_VELOCITY,
   DROP_THROUGH_FRAMES,
   FAST_FALL_SPEED,
+  FIGHTER_HEIGHT,
+  FIGHTER_WIDTH,
+  GAME_MODE,
   GRAVITY,
   GROUND_ACCEL,
   GROUND_FRICTION,
@@ -17,6 +20,9 @@ import {
   HITSTUN_AIR_DRAG,
   HITSTUN_GRAVITY_MULT,
   HITSTUN_KNOCKBACK_MULT,
+  HORDE_ATK_PER_LEVEL,
+  HORDE_HP_PER_LEVEL,
+  HORDE_WAVE_BANNER_FRAMES,
   JUMP_VELOCITY,
   MATCH_PHASE,
   MAX_DAMAGE,
@@ -46,6 +52,7 @@ import {
   isJustPressed,
 } from './inputs.js';
 import { ATTACKS, getAttackTotalFrames } from './attacks.js';
+import { nextRandom } from './prng.js';
 import { DEFAULT_STAGE } from './stage.js';
 import { cloneState, getPlayerActiveHitbox, getPlayerHurtbox } from './state.js';
 
@@ -119,8 +126,12 @@ export function stepInPlace(state, inputs, stage = DEFAULT_STAGE) {
     updatePlayer(p, btn, stage);
   }
 
-  // 2. Resolve hitbox vs hurtbox collisions across all active players
-  resolveCombat(state);
+  // 2. Resolve combat & mode-specific entities
+  if (state.gameMode === GAME_MODE.HORDE && state.horde) {
+    updateHorde(state, stage);
+  } else {
+    resolveCombat(state);
+  }
 
   // 3. Check blast zone KOs and victory conditions
   resolveBlastZones(state, stage);
@@ -535,35 +546,67 @@ function resolveBlastZones(state, stage) {
       p.x < bz.left || p.x > bz.right || p.y < bz.top || p.y > bz.bottom;
 
     if (outOfBounds && p.state !== PLAYER_STATE.RESPAWN) {
-      p.stocks -= 1;
-      p.damage = 0;
-      p.vx = 0;
-      p.vy = 0;
-      p.attackId = null;
-      p.attackFrame = 0;
-      p.hitTargets = [];
-      p.hitstunFrames = 0;
-      p.shieldHp = MAX_SHIELD_HP;
+      if (state.gameMode === GAME_MODE.HORDE) {
+        // In Horde mode, falling off costs 25 HP and respawns until HP reaches 0
+        p.hp = Math.max(0, p.hp - 25);
+        p.vx = 0;
+        p.vy = 0;
+        p.attackId = null;
+        p.attackFrame = 0;
+        p.hitTargets = [];
+        p.hitstunFrames = 0;
 
-      state.effects.push({
-        type: 'ko_blast',
-        x: clamp(p.x, 20, stage.width - 20),
-        y: clamp(p.y, 20, stage.height - 20),
-        ttl: 24,
-        maxTtl: 24,
-        playerId: p.id,
-      });
+        state.effects.push({
+          type: 'ko_blast',
+          x: clamp(p.x, 20, stage.width - 20),
+          y: clamp(p.y, 20, stage.height - 20),
+          ttl: 20,
+          maxTtl: 20,
+          playerId: p.id,
+        });
 
-      if (p.stocks <= 0) {
-        p.stocks = 0;
-        p.state = PLAYER_STATE.ELIMINATED;
-        p.stateFrame = 0;
+        if (p.hp <= 0) {
+          p.stocks = 0;
+          p.state = PLAYER_STATE.ELIMINATED;
+          p.stateFrame = 0;
+        } else {
+          p.state = PLAYER_STATE.RESPAWN;
+          p.stateFrame = 0;
+          p.respawnFrames = RESPAWN_FRAMES;
+          p.x = stage.respawnPoint.x;
+          p.y = stage.respawnPoint.y;
+        }
       } else {
-        p.state = PLAYER_STATE.RESPAWN;
-        p.stateFrame = 0;
-        p.respawnFrames = RESPAWN_FRAMES;
-        p.x = stage.respawnPoint.x;
-        p.y = stage.respawnPoint.y;
+        p.stocks -= 1;
+        p.damage = 0;
+        p.vx = 0;
+        p.vy = 0;
+        p.attackId = null;
+        p.attackFrame = 0;
+        p.hitTargets = [];
+        p.hitstunFrames = 0;
+        p.shieldHp = MAX_SHIELD_HP;
+
+        state.effects.push({
+          type: 'ko_blast',
+          x: clamp(p.x, 20, stage.width - 20),
+          y: clamp(p.y, 20, stage.height - 20),
+          ttl: 24,
+          maxTtl: 24,
+          playerId: p.id,
+        });
+
+        if (p.stocks <= 0) {
+          p.stocks = 0;
+          p.state = PLAYER_STATE.ELIMINATED;
+          p.stateFrame = 0;
+        } else {
+          p.state = PLAYER_STATE.RESPAWN;
+          p.stateFrame = 0;
+          p.respawnFrames = RESPAWN_FRAMES;
+          p.x = stage.respawnPoint.x;
+          p.y = stage.respawnPoint.y;
+        }
       }
     }
 
@@ -573,8 +616,270 @@ function resolveBlastZones(state, stage) {
     }
   }
 
-  if (state.players.length > 1 && aliveCount <= 1) {
+  if (state.gameMode === GAME_MODE.HORDE) {
+    if (aliveCount === 0) {
+      state.phase = MATCH_PHASE.FINISHED;
+      state.winnerId = null;
+    }
+  } else if (state.players.length > 1 && aliveCount <= 1) {
     state.phase = MATCH_PHASE.FINISHED;
     state.winnerId = lastAliveId;
+  }
+}
+
+// ============================================================================
+// Deterministic Horde Mode (Co-op waves vs scaling Chakal NPCs)
+// ============================================================================
+function updateHorde(state, stage) {
+  const horde = state.horde;
+  if (horde.bannerFrames > 0) horde.bannerFrames -= 1;
+
+  // 1. Spawn NPCs sequentially using deterministic PRNG
+  if (horde.enemiesRemainingToSpawn > 0) {
+    if (horde.spawnCooldown > 0) {
+      horde.spawnCooldown -= 1;
+    } else if (horde.npcs.length < 5) {
+      const r = nextRandom(state.rngState);
+      state.rngState = r.nextSeed;
+      const fromRight = r.value >= 0.5;
+      const spawnX = fromRight ? 470 : 170;
+      const wave = horde.wave;
+      const npcHp = wave === 1 ? 1 : 1 + (wave - 1) * 14;
+
+      horde.npcs.push({
+        id: horde.nextNpcId++,
+        level: wave,
+        x: spawnX,
+        y: 130,
+        vx: 0,
+        vy: 0,
+        width: FIGHTER_WIDTH,
+        height: FIGHTER_HEIGHT,
+        facing: fromRight ? -1 : 1,
+        onGround: false,
+        hp: npcHp,
+        maxHp: npcHp,
+        attackPower: 4 + wave * 2,
+        speed: Math.min(3.2, 1.35 + (wave - 1) * 0.22),
+        state: 'fall',
+        stateFrame: 0,
+        attackCooldown: 30,
+        attackFrame: 0,
+        didHit: false,
+        hitstunFrames: 0,
+      });
+
+      horde.enemiesRemainingToSpawn -= 1;
+      horde.spawnCooldown = Math.max(28, 70 - wave * 4);
+    }
+  }
+
+  // 2. Update NPCs (AI, physics, attacks vs players)
+  for (let i = horde.npcs.length - 1; i >= 0; i--) {
+    const npc = horde.npcs[i];
+    npc.stateFrame += 1;
+    if (npc.attackCooldown > 0) npc.attackCooldown -= 1;
+
+    // Find nearest alive player
+    let target = null;
+    let bestDist = Infinity;
+    for (let pIdx = 0; pIdx < state.players.length; pIdx++) {
+      const pl = state.players[pIdx];
+      if (pl.state === PLAYER_STATE.ELIMINATED || pl.state === PLAYER_STATE.RESPAWN) continue;
+      const d = Math.hypot(pl.x - npc.x, pl.y - npc.y);
+      if (d < bestDist) {
+        bestDist = d;
+        target = pl;
+      }
+    }
+
+    if (npc.hitstunFrames > 0) {
+      npc.hitstunFrames -= 1;
+      npc.state = 'hitstun';
+      npc.vx = approachZero(npc.vx, 0.12);
+      npc.vy = Math.min(MAX_FALL_SPEED, npc.vy + GRAVITY);
+    } else if (npc.state === 'attack') {
+      npc.attackFrame += 1;
+      npc.vx = approachZero(npc.vx, 0.45);
+      npc.vy = Math.min(MAX_FALL_SPEED, npc.vy + GRAVITY);
+
+      // Active hit frames: 8..13
+      if (!npc.didHit && npc.attackFrame >= 8 && npc.attackFrame <= 13) {
+        const hb = {
+          x: npc.x + npc.facing * 16 - 12,
+          y: npc.y - npc.height / 2 - 10,
+          width: 24,
+          height: 20,
+        };
+        for (let pIdx = 0; pIdx < state.players.length; pIdx++) {
+          const pl = state.players[pIdx];
+          const hurt = getPlayerHurtbox(pl);
+          if (!hurt || hurt.invulnerable) continue;
+          if (rectsOverlap(hb, hurt)) {
+            npc.didHit = true;
+            applyNpcHitToPlayer(state, npc, pl);
+            break;
+          }
+        }
+      }
+
+      if (npc.attackFrame >= 22) {
+        npc.state = 'idle';
+        npc.attackFrame = 0;
+        npc.didHit = false;
+        npc.attackCooldown = Math.max(24, 52 - npc.level * 3);
+      }
+    } else {
+      // Chase nearest player
+      if (target) {
+        const dx = target.x - npc.x;
+        const dy = target.y - npc.y;
+        npc.facing = dx >= 0 ? 1 : -1;
+
+        if (Math.abs(dx) < 30 && Math.abs(dy) < 28 && npc.attackCooldown === 0) {
+          npc.state = 'attack';
+          npc.stateFrame = 0;
+          npc.attackFrame = 0;
+          npc.didHit = false;
+        } else {
+          npc.vx = npc.facing * npc.speed;
+          npc.state = npc.onGround ? 'run' : 'fall';
+          // Hop up if target is higher on a platform
+          if (npc.onGround && dy < -36 && npc.stateFrame % 35 === 0) {
+            npc.vy = -7.8;
+            npc.onGround = false;
+          }
+        }
+      } else {
+        npc.vx = approachZero(npc.vx, 0.3);
+        npc.state = 'idle';
+      }
+      npc.vy = Math.min(MAX_FALL_SPEED, npc.vy + GRAVITY);
+    }
+
+    const prevY = npc.y;
+    npc.x += npc.vx;
+    npc.y += npc.vy;
+    resolveStageCollisions(npc, prevY, stage);
+
+    // Keep NPCs on stage unless knocked out by blast zone
+    const bz = stage.blastZones;
+    if (npc.x < bz.left || npc.x > bz.right || npc.y > bz.bottom) {
+      horde.npcs.splice(i, 1);
+      horde.totalKills += 1;
+    }
+  }
+
+  // 3. Player hitboxes vs NPCs
+  for (let i = 0; i < state.players.length; i++) {
+    const attacker = state.players[i];
+    const hitbox = getPlayerActiveHitbox(attacker);
+    if (!hitbox) continue;
+
+    for (let j = horde.npcs.length - 1; j >= 0; j--) {
+      const npc = horde.npcs[j];
+      if (attacker.hitTargets.includes(npc.id)) continue;
+
+      const npcHurtbox = {
+        x: npc.x - npc.width / 2,
+        y: npc.y - npc.height,
+        width: npc.width,
+        height: npc.height,
+      };
+
+      if (rectsOverlap(hitbox, npcHurtbox)) {
+        attacker.hitTargets.push(npc.id);
+        const dmg = hitbox.attack.damage + attacker.attackBonus;
+        npc.hp -= dmg;
+        npc.vx = attacker.facing * (hitbox.attack.baseKnockback * 1.15);
+        npc.vy = -2.8;
+        npc.onGround = false;
+        npc.hitstunFrames = 14;
+        npc.state = 'hitstun';
+        state.hitlagFrames = Math.max(state.hitlagFrames, Math.min(4, hitbox.attack.hitlag));
+
+        state.effects.push({
+          type: 'hit_spark',
+          x: (hitbox.x + hitbox.width / 2 + npc.x) / 2,
+          y: npc.y - npc.height / 2,
+          ttl: 8,
+          maxTtl: 8,
+          playerId: attacker.id,
+        });
+
+        if (npc.hp <= 0) {
+          horde.npcs.splice(j, 1);
+          horde.totalKills += 1;
+          state.effects.push({
+            type: 'ko_blast',
+            x: npc.x,
+            y: npc.y - npc.height / 2,
+            ttl: 16,
+            maxTtl: 16,
+            playerId: attacker.id,
+          });
+        }
+      }
+    }
+  }
+
+  // 4. Advance wave & level up players (+HP and +ATK points!)
+  if (horde.enemiesRemainingToSpawn === 0 && horde.npcs.length === 0) {
+    horde.wave += 1;
+    horde.enemiesRemainingToSpawn = 2 + horde.wave;
+    horde.spawnCooldown = 45;
+    horde.bannerFrames = HORDE_WAVE_BANNER_FRAMES;
+
+    for (let i = 0; i < state.players.length; i++) {
+      const p = state.players[i];
+      if (p.state === PLAYER_STATE.ELIMINATED) continue;
+      p.level += 1;
+      p.maxHp += HORDE_HP_PER_LEVEL;
+      p.hp = Math.min(p.maxHp, p.hp + HORDE_HP_PER_LEVEL + 10);
+      p.attackBonus += HORDE_ATK_PER_LEVEL;
+    }
+  }
+}
+
+function applyNpcHitToPlayer(state, npc, defender) {
+  const isShielding = defender.state === PLAYER_STATE.SHIELD && defender.shieldHp > 0;
+  if (isShielding) {
+    defender.shieldHp = Math.max(0, defender.shieldHp - npc.attackPower * 2);
+    defender.vx = npc.facing * 2.2;
+    state.effects.push({
+      type: 'shield_hit',
+      x: defender.x,
+      y: defender.y - defender.height / 2,
+      ttl: 8,
+      maxTtl: 8,
+      playerId: defender.id,
+    });
+    return;
+  }
+
+  defender.hp = Math.max(0, defender.hp - npc.attackPower);
+  defender.vx = npc.facing * 3.6;
+  defender.vy = -3.2;
+  defender.onGround = false;
+  defender.attackId = null;
+  defender.attackFrame = 0;
+  defender.hitTargets = [];
+  defender.state = PLAYER_STATE.HITSTUN;
+  defender.stateFrame = 0;
+  defender.hitstunFrames = 14;
+
+  state.effects.push({
+    type: 'hit_spark',
+    x: defender.x,
+    y: defender.y - defender.height / 2,
+    ttl: 10,
+    maxTtl: 10,
+    playerId: defender.id,
+  });
+
+  if (defender.hp <= 0) {
+    defender.stocks = 0;
+    defender.state = PLAYER_STATE.ELIMINATED;
+    defender.stateFrame = 0;
   }
 }

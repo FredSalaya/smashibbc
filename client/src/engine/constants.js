@@ -74,3 +74,16 @@ export const MATCH_PHASE = Object.freeze({
   PLAYING: 'playing',
   FINISHED: 'finished',
 });
+
+// Game modes supported by the deterministic 60Hz engine
+export const GAME_MODE = Object.freeze({
+  SMASH: 'smash',
+  HORDE: 'horde',
+});
+
+// Horde defaults
+export const HORDE_BASE_PLAYER_HP = 100;
+export const HORDE_HP_PER_LEVEL = 15;
+export const HORDE_ATK_PER_LEVEL = 3;
+export const HORDE_WAVE_BANNER_FRAMES = 90;
+

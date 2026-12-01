@@ -3,6 +3,9 @@ import {
   FIGHTER_CROUCH_HEIGHT,
   FIGHTER_HEIGHT,
   FIGHTER_WIDTH,
+  GAME_MODE,
+  HORDE_BASE_PLAYER_HP,
+  HORDE_WAVE_BANNER_FRAMES,
   MATCH_PHASE,
   MAX_JUMPS,
   MAX_SHIELD_HP,
@@ -35,9 +38,13 @@ export function createPlayerState(id, spawn, stocks = DEFAULT_STOCKS) {
     // Combat
     damage: 0,
     stocks,
+    hp: HORDE_BASE_PLAYER_HP,
+    maxHp: HORDE_BASE_PLAYER_HP,
+    attackBonus: 0,
+    level: 1,
     attackId: null,
     attackFrame: 0,
-    hitTargets: [], // player IDs already struck by the current attack swing
+    hitTargets: [], // entity IDs already struck by the current attack swing
     hitstunFrames: 0,
 
     // Defense
@@ -58,26 +65,42 @@ export function createPlayerState(id, spawn, stocks = DEFAULT_STOCKS) {
 
 /**
  * Creates the initial deterministic GameState for N players (default 2 for 1v1).
+ * Supports both 'smash' (PvP) and 'horde' (Co-op waves vs scaling NPCs).
  */
 export function createInitialState({
   playerCount = 2,
   stocks = DEFAULT_STOCKS,
   seed = 1337,
   stage = DEFAULT_STAGE,
+  gameMode = GAME_MODE.SMASH,
 } = {}) {
   const players = [];
   for (let i = 0; i < playerCount; i++) {
     const spawn = stage.spawnPoints[i % stage.spawnPoints.length];
-    players.push(createPlayerState(i, spawn, stocks));
+    players.push(createPlayerState(i, spawn, gameMode === GAME_MODE.HORDE ? 1 : stocks));
   }
 
   return {
     frame: 0,
+    gameMode,
     rngState: seed >>> 0,
     hitlagFrames: 0,
     phase: MATCH_PHASE.PLAYING,
     winnerId: null,
     players,
+    // Horde mode state (empty in smash mode)
+    horde:
+      gameMode === GAME_MODE.HORDE
+        ? {
+            wave: 1,
+            enemiesRemainingToSpawn: 3,
+            spawnCooldown: 30,
+            nextNpcId: 1000,
+            totalKills: 0,
+            bannerFrames: HORDE_WAVE_BANNER_FRAMES,
+            npcs: [],
+          }
+        : null,
     // Deterministic short-lived visual events (hit sparks, KO flashes) driven by frame counters
     effects: [],
   };
@@ -107,6 +130,10 @@ export function cloneState(state) {
       stateFrame: p.stateFrame,
       damage: p.damage,
       stocks: p.stocks,
+      hp: p.hp,
+      maxHp: p.maxHp,
+      attackBonus: p.attackBonus,
+      level: p.level,
       attackId: p.attackId,
       attackFrame: p.attackFrame,
       hitTargets: p.hitTargets.length > 0 ? p.hitTargets.slice() : [],
@@ -135,13 +162,54 @@ export function cloneState(state) {
     };
   }
 
+  let horde = null;
+  if (state.horde) {
+    const npcs = new Array(state.horde.npcs.length);
+    for (let i = 0; i < state.horde.npcs.length; i++) {
+      const n = state.horde.npcs[i];
+      npcs[i] = {
+        id: n.id,
+        level: n.level,
+        x: n.x,
+        y: n.y,
+        vx: n.vx,
+        vy: n.vy,
+        width: n.width,
+        height: n.height,
+        facing: n.facing,
+        onGround: n.onGround,
+        hp: n.hp,
+        maxHp: n.maxHp,
+        attackPower: n.attackPower,
+        speed: n.speed,
+        state: n.state,
+        stateFrame: n.stateFrame,
+        attackCooldown: n.attackCooldown,
+        attackFrame: n.attackFrame,
+        didHit: n.didHit,
+        hitstunFrames: n.hitstunFrames,
+      };
+    }
+    horde = {
+      wave: state.horde.wave,
+      enemiesRemainingToSpawn: state.horde.enemiesRemainingToSpawn,
+      spawnCooldown: state.horde.spawnCooldown,
+      nextNpcId: state.horde.nextNpcId,
+      totalKills: state.horde.totalKills,
+      bannerFrames: state.horde.bannerFrames,
+      npcs,
+    };
+  }
+
   return {
     frame: state.frame,
+    gameMode: state.gameMode,
     rngState: state.rngState,
     hitlagFrames: state.hitlagFrames,
     phase: state.phase,
     winnerId: state.winnerId,
     players,
+    horde,
     effects,
   };
 }
@@ -236,12 +304,28 @@ export function checksumState(state) {
     mixInt(p.jumpsRemaining);
     mixInt(p.damage * 100);
     mixInt(p.stocks);
+    mixInt(p.hp);
+    mixInt(p.attackBonus);
     mixInt(p.attackFrame);
     mixInt(p.hitstunFrames);
     mixInt(p.shieldHp * 100);
     mixInt(p.invulnFrames);
     mixInt(p.respawnFrames);
     mixInt(p.prevButtons);
+  }
+
+  if (state.horde) {
+    mixInt(state.horde.wave);
+    mixInt(state.horde.totalKills);
+    mixInt(state.horde.npcs.length);
+    for (let i = 0; i < state.horde.npcs.length; i++) {
+      const n = state.horde.npcs[i];
+      mixInt(n.id);
+      mixInt(n.x * 1000);
+      mixInt(n.y * 1000);
+      mixInt(n.hp);
+      mixInt(n.attackFrame);
+    }
   }
 
   return hash >>> 0;

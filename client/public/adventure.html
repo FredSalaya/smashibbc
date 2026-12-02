@@ -303,6 +303,8 @@
       </div>
       <div class="action-pad">
         <button class="action-btn" data-key="AttackNow">A</button>
+        <button hidden class="action-btn" data-key="KeyB">B</button>
+        <button hidden class="action-btn" data-key="KeyC">C</button>
         <button class="action-btn" data-key="JumpNow">SALTAR</button>
       </div>
     </div>
@@ -431,6 +433,49 @@
       // =========================================================
       const urlParams = new URLSearchParams(window.location.search);
       const APP_MODE = urlParams.get('mode') || 'adventure'; // 'adventure' | 'horde' | 'smash'
+      const storyMode = APP_MODE === 'adventure';
+      if (storyMode) {
+        controlsHint.textContent = 'Flechas para mover · Espacio para saltar · A para golpear · Mantén B para defender · Mantén C con la barra llena';
+      }
+      const storyCombat = { charge: 0, heldFrames: 0 };
+      for (const key of ['KeyB', 'KeyC']) {
+        document.querySelector('[data-key="' + key + '"]').hidden = !storyMode;
+      }
+
+      function storyStats() {
+        const bonus = player.level - 1;
+        return { attack: 100 + 10 * bonus, defense: Math.min(80, 50 + 5 * bonus), special: 200 + 20 * bonus };
+      }
+
+      function guarding() {
+        return storyMode && keys.KeyB && player.hp > 0 && !player.attackTimer &&
+          !player.hurtTimer && !player.knockdownState && player.onGround;
+      }
+
+      function hitEnemy(en, damage, special = false) {
+        if (storyMode) {
+          const stats = storyStats();
+          damage = Math.round(damage * (special ? stats.special : stats.attack) / 100);
+          storyCombat.charge = Math.min(100, storyCombat.charge + 25);
+        }
+        en.hp = Math.max(0, en.hp - damage);
+        if (storyMode && en.hp === 0) player.level++;
+      }
+
+      function storyAttack(special = false) {
+        if (guarding() || player.attackCooldown || player.hurtTimer || player.knockdownState || player.hp <= 0) return;
+        player.action = special ? 'special' : 'attack_simple';
+        player.attackRow = special ? 1 : 0;
+        player.attackDuration = special ? 22 : 14;
+        player.attackTimer = player.attackDuration;
+        player.attackCooldown = player.attackDuration + 2;
+        player.attackHitApplied = false;
+        player.isCrouching = false;
+        player.dashTimer = 0;
+        player.guardTimer = 0;
+        if (special) storyCombat.charge = 0;
+      }
+
       const IS_MULTIPLAYER = APP_MODE === 'horde' || APP_MODE === 'smash';
       const IS_ONLINE = urlParams.get('online') === '1';
       const MP_ROLE = urlParams.get('role') || 'host'; // 'host' | 'guest'
@@ -993,6 +1038,7 @@
         player.hp = currentCharacter.maxHp || 100;
         player.maxHp = currentCharacter.maxHp || 100;
         player.level = 1;
+        storyCombat.charge = storyCombat.heldFrames = 0;
         player.attackBonus = 0;
         if (partner.active) {
           partner.x = MP_ROLE === 'guest' ? 100 : (APP_MODE === 'smash' ? 320 : 155);
@@ -1364,7 +1410,7 @@
             if (IS_ONLINE && MP_ROLE === 'guest' && APP_MODE === 'horde') {
               postNetPayload({ kind: 'hitEnemy', enemyId: en.id, dmg: totalDmg, pushDir, kbX: atkInfo.kbX, kbZ: atkInfo.kbZ });
             }
-            en.hp = Math.max(0, en.hp - totalDmg);
+            hitEnemy(en, totalDmg, attackType === 'special');
             en.hitFlash = 7;
             en.facing = player.x >= en.x ? 1 : -1;
             screenShake = attackType === 'attack_low' || attackType === 'attack_up' ? 8 : 5;
@@ -1437,6 +1483,11 @@
           return;
         }
 
+        if (guarding()) {
+          dmg = Math.max(1, Math.round(dmg * (100 - storyStats().defense) / 100));
+          player.blockFlash = 14;
+          sfxBlock();
+        }
         player.hp = Math.max(0, player.hp - dmg);
         player.hurtTimer = 14;
         player.invulnTimer = 34;
@@ -1508,11 +1559,12 @@
       }
 
       function triggerAttack() {
+        if (guarding()) return;
         if (player.attackCooldown > 0 || player.hurtTimer > 0 || player.knockdownState || player.hp <= 0) return;
         const isHenry = currentCharacter.id === 'henry';
         const isGatito = currentCharacter.id === 'gatito';
         const holdRight = !!(keys['ArrowRight'] || keys['KeyD']);
-        const holdLeft = !!(keys['ArrowLeft'] || keys['KeyA']);
+        const holdLeft = !!(keys['ArrowLeft'] || (!storyMode && keys['KeyA']));
         const holdUp = !!(keys['ArrowUp'] || keys['KeyW']);
         const holdDown = !!(keys['ArrowDown'] || keys['KeyS']);
 
@@ -1692,7 +1744,7 @@
           keys[e.code] = true;
 
           if (gameState === STATE.MENU) {
-            if (!wasDown && (e.code === 'ArrowLeft' || e.code === 'KeyA')) {
+            if (!wasDown && (e.code === 'ArrowLeft' || (!storyMode && e.code === 'KeyA'))) {
               initAudio();
               const idx = CHARACTER_LIST.findIndex((c) => c.id === currentCharacter.id);
               const prev = CHARACTER_LIST[(idx - 1 + CHARACTER_LIST.length) % CHARACTER_LIST.length];
@@ -1715,6 +1767,10 @@
           if (gameState === STATE.PLAYING && !wasDown) {
             const now = performance.now();
 
+            if (storyMode && e.code === 'KeyA') {
+              storyAttack();
+              return;
+            }
             // Doble toque derecha (→→) = Esquive adelante / Correr derecha / Salto atrás si miraba izq
             if (e.code === 'ArrowRight' || e.code === 'KeyD') {
               if (now - lastRightTapTime <= DOUBLE_TAP_MS && player.onGround) {
@@ -1726,7 +1782,7 @@
             }
 
             // Doble toque izquierda (←←) = Esquive atrás / Correr izquierda / Salto atrás si miraba der
-            if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+            if (e.code === 'ArrowLeft' || (!storyMode && e.code === 'KeyA')) {
               if (now - lastLeftTapTime <= DOUBLE_TAP_MS && player.onGround) {
                 lastLeftTapTime = 0;
                 handleHorizontalDoubleTap(-1);
@@ -1781,8 +1837,16 @@
           }
         });
 
+        window.addEventListener('blur', () => {
+          if (storyMode) {
+            keys.KeyB = keys.KeyC = false;
+            storyCombat.heldFrames = 0;
+          }
+        });
+
         window.addEventListener('keyup', (e) => {
           keys[e.code] = false;
+          if (e.code === 'KeyC') storyCombat.heldFrames = 0;
           if ((e.code === 'ArrowDown' || e.code === 'KeyS') && player.isCrouching) {
             player.isCrouching = false;
           }
@@ -1793,7 +1857,7 @@
             }
             if (player.sprintDir === 1) player.sprintDir = 0;
           }
-          if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+          if (e.code === 'ArrowLeft' || (!storyMode && e.code === 'KeyA')) {
             if (player.pendingOppTap > 0 && player.pendingOppDir === -1) {
               player.pendingOppTap = 0;
               triggerBackJump(-1);
@@ -1860,7 +1924,10 @@
               return;
             }
             if (keyCode === 'AttackNow') {
-              if (gameState === STATE.PLAYING) triggerAttack();
+              if (gameState === STATE.PLAYING) {
+                if (storyMode) storyAttack();
+                else triggerAttack();
+              }
               return;
             }
             if (keyCode === 'CrouchHold') {
@@ -1900,6 +1967,7 @@
             }
             if (keyCode !== 'BackJump' && keyCode !== 'JumpNow') {
               keys[keyCode] = false;
+              if (keyCode === 'KeyC') storyCombat.heldFrames = 0;
               if (keyCode === 'ArrowDown') player.isCrouching = false;
               if (keyCode === 'ArrowRight') {
                 if (player.pendingOppTap > 0 && player.pendingOppDir === 1) { player.pendingOppTap = 0; triggerBackJump(1); }
@@ -2513,7 +2581,9 @@
         function getActionLabel() {
           const isHenry = currentCharacter.id === 'henry';
           const isGatito = currentCharacter.id === 'gatito';
+          if (guarding()) return 'DEFENSA (B)';
           switch (player.action) {
+            case 'special': return 'ESPECIAL (C)';
             case 'walk_fwd': return 'CAMINAR →';
             case 'walk_back': return 'ATRÁS ←';
             case 'run_fwd': return 'CORRER →→';
@@ -2599,7 +2669,7 @@
                 if (en.state === 'ko' || pr.hitIds.has(idx)) return;
                 if (Math.abs(pr.x - en.x) <= 22 && Math.abs(pr.y - en.y) <= 18 && pr.z <= en.z + 52) {
                   pr.hitIds.add(idx);
-                  en.hp = Math.max(0, en.hp - 20);
+                  hitEnemy(en, 20);
                   en.hitFlash = 8;
                   const pushDir = pr.dir;
                   en.facing = -pushDir;
@@ -2770,6 +2840,11 @@
 
           if (gameState !== STATE.PLAYING) return;
 
+          if (storyMode) {
+            if (keys.KeyC && storyCombat.charge === 100 && !guarding() && player.hp > 0) {
+              if (++storyCombat.heldFrames >= 24) storyAttack(true);
+            } else storyCombat.heldFrames = 0;
+          }
           if (player.attackCooldown > 0) player.attackCooldown--;
           if (player.attackTimer > 0) player.attackTimer--;
           if (player.hurtTimer > 0) player.hurtTimer--;
@@ -2966,7 +3041,7 @@
 
           const running = keys['ShiftLeft'] || keys['ShiftRight'];
           const moveRight = keys['ArrowRight'] || keys['KeyD'];
-          const moveLeft = keys['ArrowLeft'] || keys['KeyA'];
+          const moveLeft = keys['ArrowLeft'] || (!storyMode && keys['KeyA']);
           const moveUp = keys['ArrowUp'] || keys['KeyW'];
           const moveDown = keys['ArrowDown'] || keys['KeyS'];
 
@@ -4182,6 +4257,17 @@
                 const hpCol = hpRatio > 0.5 ? '#22c55e' : (hpRatio > 0.25 ? '#facc15' : '#ef4444');
                 px(ctx, hpX, hpY, Math.floor(hpW * hpRatio), 5, hpCol);
 
+                if (storyMode) {
+                  const stats = storyStats();
+                  px(ctx, 0, 26, NATIVE_W, 14, '#101424');
+                  ctx.fillStyle = '#e2e8f0';
+                  ctx.fillText(`Nv.${player.level}  ATQ ${stats.attack}%  DEF ${stats.defense}%  ESP ${stats.special}%`, 8, 36);
+                  px(ctx, 228, 30, 66, 6, '#343047');
+                  px(ctx, 228, 30, 66 * storyCombat.charge / 100, 6, '#fbbf24');
+                  ctx.fillStyle = '#fde68a';
+                  ctx.fillText(storyCombat.charge === 100 ? 'ESPECIAL LISTO · MANTÉN C' : 'ESPECIAL ' + storyCombat.charge + '%', 300, 36);
+                }
+
                 // Progreso de zona (centro-izquierda)
                 const zone = getZoneInfo(player.x);
                 ctx.fillStyle = '#e2e8f0';
@@ -4342,7 +4428,7 @@
                 ctx.font = '7.5px monospace';
                 ctx.fillText('Unos tipos robaron el ukulele dorado. ¡Elige personaje y recupéralo!', NATIVE_W / 2, 74);
                 ctx.fillStyle = '#93c5fd';
-                ctx.fillText('←→ Elegir Personaje | I (A) Golpes | ↑↑ Saltar | ↓↓ Agachar', NATIVE_W / 2, 92);
+                ctx.fillText(storyMode ? 'Flechas: mover | A: golpe | B: defender | Mantén C: especial' : '←→ Elegir Personaje | I (A) Golpes | ↑↑ Saltar | ↓↓ Agachar', NATIVE_W / 2, 92);
                 ctx.fillStyle = '#fde047';
                 ctx.font = 'bold 7.5px monospace';
                 ctx.fillText('SELECCIONA TU PERSONAJE (CLIC O ← / →):', NATIVE_W / 2, 106);

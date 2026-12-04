@@ -303,8 +303,8 @@
       </div>
       <div class="action-pad">
         <button class="action-btn" data-key="AttackNow">A</button>
-        <button hidden class="action-btn" data-key="KeyB">B</button>
-        <button hidden class="action-btn" data-key="KeyC">C</button>
+        <button hidden class="action-btn" data-key="KeyO">B</button>
+        <button hidden class="action-btn" data-key="KeyP">C</button>
         <button class="action-btn" data-key="JumpNow">SALTAR</button>
       </div>
     </div>
@@ -426,7 +426,7 @@
           hurtSheet: 'assets/gatito/gatito_hurt_sheet.png'
         }
       };
-      const CHARACTER_LIST = [CHARACTERS.samy, CHARACTERS.henry, CHARACTERS.gatito];
+
 
       // =========================================================
       // CONFIGURACIÓN DE MODO (AVENTURA / HORDA CO-OP / SMASH PVP)
@@ -435,45 +435,58 @@
       const APP_MODE = urlParams.get('mode') || 'adventure'; // 'adventure' | 'horde' | 'smash'
       const storyMode = APP_MODE === 'adventure';
       if (storyMode) {
-        controlsHint.textContent = 'Flechas para mover · Espacio para saltar · A para golpear · Mantén B para defender · Mantén C con la barra llena';
+        for (const [id, name, folder, accent] of [
+          ['leo', 'Leo', 'Leo', '#63e6ce'],
+          ['dark_leo', 'Dark Leo', 'dark_leo', '#ce99ff']
+        ]) {
+          const spritePath = `assets/${folder}/${id}`;
+          CHARACTERS[id] = { id, name, accent, bassist: true, maxHp: 100,
+            sheet: `${spritePath}_sheet.png`,
+            attackSheet: `${spritePath}_attacks_sheet.png`,
+            hurtSheet: `${spritePath}_hurt_sheet.png`,
+            specialty: id === 'leo' ? 'Bajista audiófilo' : 'Bajista oscuro',
+            idleLabel: 'LISTO', koLabel: 'NOQUEADO', knockdownLabel: '¡DERRIBADO!',
+            koText: '¡' + name.toUpperCase() + ' NOQUEADO!' };
+        }
       }
-      const storyCombat = { charge: 0, heldFrames: 0 };
-      for (const key of ['KeyB', 'KeyC']) {
+      const CHARACTER_LIST = Object.values(CHARACTERS);
+      if (storyMode) {
+        controlsHint.textContent = 'WASD para mover · Espacio para saltar · I (A) + dirección para combinar · Mantén O (B) para defender · P (C) reservado para el especial';
+      }
+      const storyCombat = { xp: 0, charge: 0, levelUpFrames: 0 };
+      for (const key of ['KeyO', 'KeyP']) {
         document.querySelector('[data-key="' + key + '"]').hidden = !storyMode;
       }
 
       function storyStats() {
         const bonus = player.level - 1;
-        return { attack: 100 + 10 * bonus, defense: Math.min(80, 50 + 5 * bonus), special: 200 + 20 * bonus };
+        return { attack: 100 + 13 * bonus, defense: 100 * player.level };
       }
 
       function guarding() {
-        return storyMode && keys.KeyB && player.hp > 0 && !player.attackTimer &&
+        return storyMode && keys.KeyO && player.hp > 0 && !player.attackTimer &&
           !player.hurtTimer && !player.knockdownState && player.onGround;
       }
 
-      function hitEnemy(en, damage, special = false) {
+      function xpToNextLevel(level) {
+        return 30 + (level - 1) * 10;
+      }
+
+      function hitEnemy(en, damage) {
         if (storyMode) {
-          const stats = storyStats();
-          damage = Math.round(damage * (special ? stats.special : stats.attack) / 100);
+          if (en.hp <= 0) return;
+          damage += storyStats().attack - 100;
           storyCombat.charge = Math.min(100, storyCombat.charge + 25);
         }
         en.hp = Math.max(0, en.hp - damage);
-        if (storyMode && en.hp === 0) player.level++;
-      }
-
-      function storyAttack(special = false) {
-        if (guarding() || player.attackCooldown || player.hurtTimer || player.knockdownState || player.hp <= 0) return;
-        player.action = special ? 'special' : 'attack_simple';
-        player.attackRow = special ? 1 : 0;
-        player.attackDuration = special ? 22 : 14;
-        player.attackTimer = player.attackDuration;
-        player.attackCooldown = player.attackDuration + 2;
-        player.attackHitApplied = false;
-        player.isCrouching = false;
-        player.dashTimer = 0;
-        player.guardTimer = 0;
-        if (special) storyCombat.charge = 0;
+        if (storyMode && en.hp === 0) {
+          storyCombat.xp += 10;
+          if (storyCombat.xp >= xpToNextLevel(player.level)) {
+            storyCombat.xp -= xpToNextLevel(player.level);
+            player.level++;
+            storyCombat.levelUpFrames = 90;
+          }
+        }
       }
 
       const IS_MULTIPLAYER = APP_MODE === 'horde' || APP_MODE === 'smash';
@@ -606,8 +619,8 @@
           hurt: null
         };
         entry.move = loadManagedSprite(ch.sheet, `${ch.name} (Movimiento)`, () => { entry.moveReady = true; });
-        entry.attack = loadManagedSprite(ch.attackSheet, `${ch.name} (Golpes)`, () => { entry.attackReady = true; });
-        entry.hurt = loadManagedSprite(ch.hurtSheet, `${ch.name} (Colisiones)`, () => { entry.hurtReady = true; });
+        if (ch.attackSheet) entry.attack = loadManagedSprite(ch.attackSheet, `${ch.name} (Golpes)`, () => { entry.attackReady = true; });
+        if (ch.hurtSheet) entry.hurt = loadManagedSprite(ch.hurtSheet, `${ch.name} (Colisiones)`, () => { entry.hurtReady = true; });
         CHAR_SPRITES[ch.id] = entry;
       });
 
@@ -637,6 +650,52 @@
       const CAR_FOOT_OFFSET_HD = Math.round(CAR_DRAW_H_HD * (CAR_BASELINE_Y / CAR_FRAME_H));
 
       let carSpriteReady = false;
+      const explosionSprite = loadManagedSprite('assets/explosion/explosion.png', 'Explosión de autos');
+      // La última explosión del atlas tiene cuadros de tamaño variable, de fuego a humo.
+      const explosionFrames = [
+        [1,2540,78,65], [79,2522,82,83], [161,2516,86,89], [247,2511,90,94],
+        [337,2495,91,110], [428,2495,96,110],
+        [0,2606,104,117], [104,2606,111,117], [215,2606,110,117], [325,2606,109,117], [434,2606,110,117],
+        [0,2730,115,122], [115,2730,115,122], [230,2730,113,122], [343,2730,110,122], [453,2725,113,127],
+        [0,2853,113,117], [113,2853,110,117], [223,2853,110,117], [333,2853,108,117], [441,2853,105,117],
+        [0,2971,73,77], [73,2971,71,77], [144,2971,73,77]
+      ];
+
+      const blastRadius = 110;
+      function launchFromExplosion(car) {
+        for (const body of [player, ...enemies]) {
+          if (body.hp <= 0 || body.state === 'exiting') continue;
+          const dx = body.x - car.x;
+          const dy = body.y - car.y;
+          const distance = Math.hypot(dx, dy * 2, body.z);
+          if (distance >= blastRadius) continue;
+          const strength = 1 - distance / blastRadius;
+          const direction = Math.sign(dx) || car.facing;
+          if (body === player) {
+            launchPlayerByCar(car, direction);
+          } else {
+            body.state = 'down';
+            body.useCombatSheet = true;
+            body.animRow = 3;
+            body.animFrame = 0;
+            body.stateTimer = body.stateDuration = 56;
+            body.comboHits = 0;
+          }
+          body.vx = direction * (3 + 5 * strength);
+          body.vy = Math.sign(dy) * (1 + strength);
+          body.vz = 4 + 3 * strength;
+        }
+      }
+
+      function damageCar(car) {
+        if (car.damageStage >= 3) return;
+        car.damageStage++;
+        if (car.damageStage === 3) {
+          car.explosionStart = frameCount;
+          if (storyMode) launchFromExplosion(car);
+        }
+      }
+
       const carSprite = loadManagedSprite('assets/vehicles/auto_sheet.png', 'Vehículos', () => { carSpriteReady = true; });
 
       // =========================================================
@@ -771,7 +830,7 @@
       let zoneBannerText = '';
 
       const playButtonRect = { x: 165, y: 222, w: 150, h: 32 };
-      const charCardRects = [
+      const charCardRects = storyMode ? CHARACTER_LIST.map((ch, i) => ({ id: ch.id, x: 8 + i * 94, y: 122, w: 88, h: 90 })) : [
         { id: 'samy', x: 30, y: 122, w: 132, h: 90 },
         { id: 'henry', x: 174, y: 122, w: 132, h: 90 },
         { id: 'gatito', x: 318, y: 122, w: 132, h: 90 }
@@ -890,7 +949,6 @@
         return {
           id,
           level,
-          name: 'Chakal',
           x,
           y,
           z: 0,
@@ -914,7 +972,85 @@
       }
 
       const enemies = [];
+      let transport = null;
+      function updateStoryTransport() {
+        for (let i = enemies.length - 1; i >= 0; i--) {
+          const en = enemies[i];
+          if (en.state === 'ko' && en.stateTimer === 0) {
+            en.vanish = (en.vanish || 0) + 1;
+            if (en.vanish >= 36) enemies.splice(i, 1);
+          }
+        }
+        if (!transport) {
+          if (enemies.length || player.hp <= 0) return;
+          const side = player.x < WORLD_W / 2 ? 1 : -1;
+          const target = Math.max(72, Math.min(WORLD_W - 72, player.x + side * 96));
+          const entry = cameraX + (side > 0 ? NATIVE_W + 80 : -80);
+          transport = createVehicle({ x: entry, y: 218, facing: -side, mode: 'driving' });
+          Object.assign(transport, { target, passengers: 3, stopTime: 0, level: player.level });
+        }
+        const car = transport;
+        if (car.passengers === 0 && car.stopTime >= 120) {
+          car.mode = 'driving';
+          car.x += car.facing * 4;
+          car.animTimer += 0.5;
+          if (car.x < -100 || car.x > WORLD_W + 100 ||
+              (car.x - cameraX < -100 && car.facing < 0) ||
+              (car.x - cameraX > NATIVE_W + 100 && car.facing > 0)) transport = null;
+          return;
+        }
+        const distance = car.target - car.x;
+        if (Math.abs(distance) > 1) {
+          car.x += Math.sign(distance) * Math.min(4, Math.abs(distance), 0.8 + Math.abs(distance) / 20);
+          car.animTimer += 0.35;
+          return;
+        }
+        car.mode = 'parked';
+        car.stopTime++;
+        if ([12, 44, 76].includes(car.stopTime)) {
+          const en = createEnemy({ x: car.x, y: car.y + 1, facing: car.facing, level: car.level });
+          en.state = 'exiting';
+          en.stateTimer = 24;
+          enemies.push(en);
+          car.passengers--;
+        }
+      }
+
+      function registerStoryCombo(en, direction) {
+        if (!storyMode) return;
+        en.comboHits = frameCount <= en.comboUntil ? en.comboHits + 1 : 1;
+        en.comboUntil = frameCount + 65;
+        if (en.comboHits < 3) return;
+        en.comboHits = 0;
+        en.state = 'down';
+        en.animRow = 3;
+        en.animFrame = 0;
+        en.stateTimer = en.stateDuration = 48;
+        en.vx = direction * 6;
+        en.vz = 3.4;
+        en.attackCooldown = 70;
+        screenShake = 9;
+      }
+
+      function pickStoryAttacker() {
+        let best = null;
+        let bestScore = Infinity;
+        for (const en of enemies) {
+          if (['windup', 'attack_punch', 'attack_kick'].includes(en.state)) return en;
+          if (!['walk', 'run', 'idle'].includes(en.state)) continue;
+          const distance = Math.abs(en.x - player.x);
+          if (distance >= 205) continue;
+          const score = distance + Math.abs(en.y - player.y) + en.attackCooldown * 3;
+          if (score < bestScore) {
+            best = en;
+            bestScore = score;
+          }
+        }
+        return best;
+      }
+
       function resetEnemies() {
+        transport = null;
         enemies.length = 0;
         if (APP_MODE === 'smash') {
           return; // PvP puro sin Chakales
@@ -968,6 +1104,47 @@
           zMax: isSmallCat ? (ent.z + 24) : (ent.z + 52)
         };
         return { lower, upper };
+      }
+
+      function pushStoryBody(body, dx, dy) {
+        const hero = body === player;
+        body.x = Math.max(hero ? 24 : 30, Math.min(WORLD_W - (hero ? 28 : 30), body.x + dx));
+        body.y = Math.max(WALK_TOP, Math.min(hero ? WALK_BOTTOM : 220, body.y + dy));
+      }
+
+      function resolveStoryBodies() {
+        const bodies = [player, ...enemies].filter(body =>
+          body.hp > 0 && !body.knockdownState && body.state !== 'exiting' && body.state !== 'down'
+        );
+        // Las huellas son más estrechas en profundidad por la perspectiva de la calle.
+        // Varias pasadas transmiten el empuje por una fila y contra los bordes.
+        for (let pass = 0; pass < 4; pass++) {
+          let contact = false;
+          for (let i = 0; i < bodies.length; i++) {
+            const a = bodies[i];
+            for (let j = i + 1; j < bodies.length; j++) {
+              const b = bodies[j];
+              const smallA = a === player && currentCharacter.isSmall;
+              const smallB = b === player && currentCharacter.isSmall;
+              if (a.z >= b.z + (smallB ? 18 : 30) || b.z >= a.z + (smallA ? 18 : 30)) continue;
+              const width = smallA || smallB ? 23 : 28;
+              const depth = smallA || smallB ? 10 : 13;
+              const x = (b.x - a.x) / width;
+              const y = (b.y - a.y) / depth;
+              const distance = Math.hypot(x, y);
+              if (distance >= 0.999) continue;
+
+              const overlap = 1 - distance;
+              const dx = (distance ? x / distance : 1) * width * overlap;
+              const dy = (distance ? y / distance : 0) * depth * overlap;
+              const share = a === player ? 0.4 : 0.5;
+              pushStoryBody(a, -dx * share, -dy * share);
+              pushStoryBody(b, dx * (1 - share), dy * (1 - share));
+              contact = true;
+            }
+          }
+          if (!contact) break;
+        }
       }
 
       function boxHitsZone(atk, zone) {
@@ -1038,7 +1215,8 @@
         player.hp = currentCharacter.maxHp || 100;
         player.maxHp = currentCharacter.maxHp || 100;
         player.level = 1;
-        storyCombat.charge = storyCombat.heldFrames = 0;
+        storyCombat.xp = 0;
+        storyCombat.charge = storyCombat.levelUpFrames = 0;
         player.attackBonus = 0;
         if (partner.active) {
           partner.x = MP_ROLE === 'guest' ? 100 : (APP_MODE === 'smash' ? 320 : 155);
@@ -1261,6 +1439,22 @@
       }
 
       function applyAttackHitbox(attackType) {
+        if (currentCharacter.bassist) {
+          const riff = attackType === 'bass_riff';
+          const low = attackType === 'bass_low';
+          const thrown = attackType === 'bass_throw';
+          const life = thrown ? 55 : riff ? 34 : 17;
+          const releaseHeight = thrown ? 55 : low ? 9 : 25;
+          for (let i = 0; i < (riff ? 3 : 1); i++) {
+            projectiles.push({ type: thrown ? 'bass' : 'note', low, accent: currentCharacter.accent,
+              x: player.x + player.facing * (thrown ? 2 : 14), y: player.y, z: player.z + releaseHeight,
+              vx: player.facing * (thrown ? 0.55 : 4), vy: 0, vz: thrown ? 5.5 : 0,
+              rot: 0, dir: player.facing, delay: i * 5, life, hitIds: new Set(),
+              damage: thrown ? 20 : low ? 18 : riff ? 6 : 12,
+              frequency: low ? 31 : [55, 65, 73][i] });
+          }
+          return;
+        }
         const isHenry = currentCharacter.id === 'henry';
         const isGatito = currentCharacter.id === 'gatito';
 
@@ -1348,9 +1542,7 @@
               car.mode = 'parked';
               car.vx = 0;
             }
-            if (car.damageStage < 3) {
-              car.damageStage++;
-            }
+            damageCar(car);
             const hitDir = onRoof ? dir : (car.x >= player.x ? 1 : -1);
             car.shakeTimer = 14;
             car.hitFlash = 6;
@@ -1403,14 +1595,14 @@
         };
 
         enemies.forEach((en) => {
-          if (en.state === 'ko') return;
+          if (en.state === 'ko' || en.state === 'down' || en.state === 'exiting') return;
           if (checkAttackVsCharacter(playerAtkBox, en)) {
             const totalDmg = atkInfo.dmg + (APP_MODE === 'horde' ? (player.attackBonus || 0) : 0);
             const pushDir = en.x >= player.x ? 1 : -1;
             if (IS_ONLINE && MP_ROLE === 'guest' && APP_MODE === 'horde') {
               postNetPayload({ kind: 'hitEnemy', enemyId: en.id, dmg: totalDmg, pushDir, kbX: atkInfo.kbX, kbZ: atkInfo.kbZ });
             }
-            hitEnemy(en, totalDmg, attackType === 'special');
+            hitEnemy(en, totalDmg);
             en.hitFlash = 7;
             en.facing = player.x >= en.x ? 1 : -1;
             screenShake = attackType === 'attack_low' || attackType === 'attack_up' ? 8 : 5;
@@ -1437,6 +1629,7 @@
               en.vx = pushDir * atkInfo.kbX;
               en.vy = 0;
               if (atkInfo.kbZ > 0) en.vz = atkInfo.kbZ;
+              registerStoryCombo(en, pushDir);
               sfxHitEnemy();
             }
           }
@@ -1484,7 +1677,7 @@
         }
 
         if (guarding()) {
-          dmg = Math.max(1, Math.round(dmg * (100 - storyStats().defense) / 100));
+          dmg = Math.max(1, dmg - Math.floor(storyStats().defense / 100));
           player.blockFlash = 14;
           sfxBlock();
         }
@@ -1527,10 +1720,10 @@
         }
       }
 
-      function launchPlayerByCar(car) {
-        if (player.invulnTimer > 0 || player.hp <= 0 || player.dashTimer > 0 || player.knockdownState) return;
-        const launchDir = car.vx !== 0 ? Math.sign(car.vx) : car.facing;
-        player.hp = Math.max(0, player.hp - 22);
+      function launchPlayerByCar(car, blastDirection = 0) {
+        if (!blastDirection && (player.invulnTimer > 0 || player.hp <= 0 || player.dashTimer > 0 || player.knockdownState)) return;
+        const launchDir = blastDirection || Math.sign(car.vx) || car.facing;
+        if (!blastDirection) player.hp = Math.max(0, player.hp - 22);
         player.facing = -launchDir; // mira hacia el auto mientras vuela de espaldas
         player.knockdownState = 'flying';
         player.hurtRow = 2;
@@ -1564,7 +1757,7 @@
         const isHenry = currentCharacter.id === 'henry';
         const isGatito = currentCharacter.id === 'gatito';
         const holdRight = !!(keys['ArrowRight'] || keys['KeyD']);
-        const holdLeft = !!(keys['ArrowLeft'] || (!storyMode && keys['KeyA']));
+        const holdLeft = !!(keys['ArrowLeft'] || keys['KeyA']);
         const holdUp = !!(keys['ArrowUp'] || keys['KeyW']);
         const holdDown = !!(keys['ArrowDown'] || keys['KeyS']);
 
@@ -1575,6 +1768,26 @@
         player.dashTimer = 0;
         player.guardTimer = 0;
         player.attackHitApplied = false;
+
+        if (currentCharacter.bassist) {
+          if (holdUp) {
+            player.action = 'bass_throw';
+            player.attackRow = 4;
+          } else if (holdDown) {
+            player.action = 'bass_low';
+            player.attackRow = 3;
+          } else if (holdFwd) {
+            player.action = 'bass_riff';
+            player.attackRow = 1;
+          } else {
+            player.action = 'bass_note';
+            player.attackRow = 0;
+          }
+          player.attackDuration = player.action === 'bass_riff' ? 26 : 16;
+          player.attackTimer = player.attackDuration;
+          player.attackCooldown = player.attackDuration + 3;
+          return;
+        }
 
         if (isGatito) {
           if (holdUp) {
@@ -1744,7 +1957,7 @@
           keys[e.code] = true;
 
           if (gameState === STATE.MENU) {
-            if (!wasDown && (e.code === 'ArrowLeft' || (!storyMode && e.code === 'KeyA'))) {
+            if (!wasDown && (e.code === 'ArrowLeft' || e.code === 'KeyA')) {
               initAudio();
               const idx = CHARACTER_LIST.findIndex((c) => c.id === currentCharacter.id);
               const prev = CHARACTER_LIST[(idx - 1 + CHARACTER_LIST.length) % CHARACTER_LIST.length];
@@ -1767,10 +1980,6 @@
           if (gameState === STATE.PLAYING && !wasDown) {
             const now = performance.now();
 
-            if (storyMode && e.code === 'KeyA') {
-              storyAttack();
-              return;
-            }
             // Doble toque derecha (→→) = Esquive adelante / Correr derecha / Salto atrás si miraba izq
             if (e.code === 'ArrowRight' || e.code === 'KeyD') {
               if (now - lastRightTapTime <= DOUBLE_TAP_MS && player.onGround) {
@@ -1782,7 +1991,7 @@
             }
 
             // Doble toque izquierda (←←) = Esquive atrás / Correr izquierda / Salto atrás si miraba der
-            if (e.code === 'ArrowLeft' || (!storyMode && e.code === 'KeyA')) {
+            if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
               if (now - lastLeftTapTime <= DOUBLE_TAP_MS && player.onGround) {
                 lastLeftTapTime = 0;
                 handleHorizontalDoubleTap(-1);
@@ -1839,14 +2048,12 @@
 
         window.addEventListener('blur', () => {
           if (storyMode) {
-            keys.KeyB = keys.KeyC = false;
-            storyCombat.heldFrames = 0;
+            keys.KeyO = keys.KeyP = false;
           }
         });
 
         window.addEventListener('keyup', (e) => {
           keys[e.code] = false;
-          if (e.code === 'KeyC') storyCombat.heldFrames = 0;
           if ((e.code === 'ArrowDown' || e.code === 'KeyS') && player.isCrouching) {
             player.isCrouching = false;
           }
@@ -1857,7 +2064,7 @@
             }
             if (player.sprintDir === 1) player.sprintDir = 0;
           }
-          if (e.code === 'ArrowLeft' || (!storyMode && e.code === 'KeyA')) {
+          if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
             if (player.pendingOppTap > 0 && player.pendingOppDir === -1) {
               player.pendingOppTap = 0;
               triggerBackJump(-1);
@@ -1925,8 +2132,7 @@
             }
             if (keyCode === 'AttackNow') {
               if (gameState === STATE.PLAYING) {
-                if (storyMode) storyAttack();
-                else triggerAttack();
+                triggerAttack();
               }
               return;
             }
@@ -1967,7 +2173,6 @@
             }
             if (keyCode !== 'BackJump' && keyCode !== 'JumpNow') {
               keys[keyCode] = false;
-              if (keyCode === 'KeyC') storyCombat.heldFrames = 0;
               if (keyCode === 'ArrowDown') player.isCrouching = false;
               if (keyCode === 'ArrowRight') {
                 if (player.pendingOppTap > 0 && player.pendingOppDir === 1) { player.pendingOppTap = 0; triggerBackJump(1); }
@@ -2583,7 +2788,10 @@
           const isGatito = currentCharacter.id === 'gatito';
           if (guarding()) return 'DEFENSA (B)';
           switch (player.action) {
-            case 'special': return 'ESPECIAL (C)';
+            case 'bass_note': return 'TOQUE DE BAJO';
+            case 'bass_riff': return 'RIFF DE BAJO';
+            case 'bass_low': return 'SUBGRAVE';
+            case 'bass_throw': return 'BAJO AL AIRE';
             case 'walk_fwd': return 'CAMINAR →';
             case 'walk_back': return 'ATRÁS ←';
             case 'run_fwd': return 'CORRER →→';
@@ -2657,6 +2865,9 @@
           // Actualizar proyectiles (trompeta lanzada en diagonal hacia abajo por Henry)
           for (let i = projectiles.length - 1; i >= 0; i--) {
             const pr = projectiles[i];
+            if (pr.delay > 0) { pr.delay--; continue; }
+            if (pr.frequency) { playTone(pr.frequency, pr.low ? 0.42 : 0.2, 'triangle', 0.18); pr.frequency = 0; }
+            if (pr.type === 'bass') pr.vz -= 0.28;
             pr.x += pr.vx;
             pr.y += pr.vy;
             pr.z += pr.vz;
@@ -2665,11 +2876,11 @@
 
             // Colisión contra enemigos Chakal
             if (!pr.bounced) {
-              enemies.forEach((en, idx) => {
-                if (en.state === 'ko' || pr.hitIds.has(idx)) return;
+              enemies.forEach((en) => {
+                if (pr.life <= 0 || en.state === 'ko' || en.state === 'down' || en.state === 'exiting' || pr.hitIds.has(en)) return;
                 if (Math.abs(pr.x - en.x) <= 22 && Math.abs(pr.y - en.y) <= 18 && pr.z <= en.z + 52) {
-                  pr.hitIds.add(idx);
-                  hitEnemy(en, 20);
+                  pr.hitIds.add(en);
+                  hitEnemy(en, pr.damage ?? 20);
                   en.hitFlash = 8;
                   const pushDir = pr.dir;
                   en.facing = -pushDir;
@@ -2694,8 +2905,10 @@
                     en.stateTimer = 16;
                     en.vx = pushDir * 3.4;
                     en.vz = 1.8;
+                    registerStoryCombo(en, pushDir);
                     sfxHitEnemy();
                   }
+                  if (pr.type !== 'trumpet') { pr.life = 0; return; }
                   pr.bounced = true;
                   pr.vx = -pr.dir * 1.4;
                   pr.vz = 2.6;
@@ -2706,11 +2919,11 @@
               // Colisión contra vehículos
               vehicles.forEach((car, cidx) => {
                 const ckey = 'car_' + cidx;
-                if (pr.hitIds.has(ckey)) return;
+                if (pr.life <= 0 || pr.hitIds.has(ckey)) return;
                 if (Math.abs(pr.x - car.x) <= car.halfW + 10 && Math.abs(pr.y - car.y) <= car.depth + 12 && pr.z <= car.roofZ + 12) {
                   pr.hitIds.add(ckey);
                   if (car.mode === 'driving') { car.mode = 'parked'; car.vx = 0; }
-                  if (car.damageStage < 3) car.damageStage++;
+                  damageCar(car);
                   car.shakeTimer = 14;
                   car.hitFlash = 6;
                   car.smearX = pr.dir * 12;
@@ -2718,6 +2931,7 @@
                   spawnCarDebris(pr.x, car.y, Math.max(12, pr.z), pr.dir, car.damageStage);
                   if (car.damageStage >= 2) spawnCarSmoke(car.x + car.facing * 26, car.y, 0, car.damageStage >= 3);
                   sfxHitCar(car.damageStage);
+                  if (pr.type !== 'trumpet') { pr.life = 0; return; }
                   pr.bounced = true;
                   pr.vx = -pr.dir * 1.5;
                   pr.vz = 2.5;
@@ -2729,7 +2943,8 @@
             }
 
             // Rebote en el suelo
-            if (pr.z <= 2) {
+            if (pr.type !== 'trumpet' && pr.z <= 2) pr.life = 0;
+            else if (pr.z <= 2) {
               pr.z = 2;
               if (!pr.bounced) {
                 pr.bounced = true;
@@ -2840,17 +3055,15 @@
 
           if (gameState !== STATE.PLAYING) return;
 
-          if (storyMode) {
-            if (keys.KeyC && storyCombat.charge === 100 && !guarding() && player.hp > 0) {
-              if (++storyCombat.heldFrames >= 24) storyAttack(true);
-            } else storyCombat.heldFrames = 0;
-          }
+          if (storyMode) updateStoryTransport();
+          if (storyCombat.levelUpFrames > 0) storyCombat.levelUpFrames--;
           if (player.attackCooldown > 0) player.attackCooldown--;
           if (player.attackTimer > 0) player.attackTimer--;
           if (player.hurtTimer > 0) player.hurtTimer--;
           if (player.invulnTimer > 0) player.invulnTimer--;
           if (player.hitFlash > 0) player.hitFlash--;
 
+          const storyAttacker = storyMode ? pickStoryAttacker() : null;
           // IA y física 2.5D de enemigos NPC (Chakal)
           // En modo Horda Online como Guest, solo interpolamos suavemente las posiciones que envía el Host (sin IA conflictiva)
           if (IS_ONLINE && MP_ROLE === 'guest' && APP_MODE === 'horde') {
@@ -2865,6 +3078,15 @@
           } else enemies.forEach((en) => {
             if (en.hitFlash > 0) en.hitFlash--;
             if (en.attackCooldown > 0) en.attackCooldown--;
+
+            if (en.state === 'exiting') {
+              en.x += en.facing * 0.75;
+              en.y += 0.55;
+              en.animRow = 1;
+              en.animFrame = Math.floor((24 - en.stateTimer) / 5) % SPRITE_COLS;
+              if (--en.stateTimer === 0) en.state = 'idle';
+              return;
+            }
 
             // Física vertical (aire / caída / KO)
             if (en.z > 0 || en.vz !== 0) {
@@ -2888,6 +3110,30 @@
                 en.animFrame = Math.min(3, Math.floor(p * 4));
               } else {
                 en.animFrame = 3; // tirado noqueado en el suelo
+              }
+              return;
+            }
+
+            if (en.state === 'down') {
+              en.x = Math.max(30, Math.min(WORLD_W - 30, en.x + en.vx));
+              en.y = Math.max(WALK_TOP, Math.min(220, en.y + en.vy));
+              en.vy *= 0.9;
+              en.vx *= en.z > 0 ? 0.93 : 0.78;
+              en.animFrame = Math.min(3, Math.floor((en.stateDuration - en.stateTimer) / 6));
+              if (--en.stateTimer <= 0) {
+                en.state = 'idle';
+                en.useCombatSheet = false;
+                en.animRow = en.animFrame = 0;
+              }
+              return;
+            }
+
+            if (en.state === 'windup') {
+              if (--en.stateTimer <= 0) {
+                en.state = en.animRow === 1 ? 'attack_kick' : 'attack_punch';
+                en.stateTimer = en.stateDuration;
+                en.vx = en.facing * 1.6;
+                sfxAttack();
               }
               return;
             }
@@ -2992,7 +3238,16 @@
             if (absDx < aggroRange) {
               en.facing = dx >= 0 ? 1 : -1;
 
-              if (absDx <= 42 && absDy <= 15 && en.attackCooldown <= 0) {
+              if (storyMode && en !== storyAttacker) {
+                const step = absDx < 72 ? -1 : (absDx > 98 ? 1 : 0);
+                en.x += step * en.facing * 1.1;
+                en.y += Math.sign(dy) * Math.min(0.4, absDy);
+                en.state = step ? 'walk' : 'idle';
+                en.useCombatSheet = false;
+                en.animRow = step ? 1 : 0;
+                en.animTimer += step ? 0.15 : 0.08;
+                en.animFrame = Math.floor(en.animTimer) % SPRITE_COLS;
+              } else if (absDx <= 42 && absDy <= 15 && en.attackCooldown <= 0) {
                 const useKick = Math.random() < 0.45;
                 en.state = useKick ? 'attack_kick' : 'attack_punch';
                 en.useCombatSheet = true;
@@ -3003,7 +3258,12 @@
                 en.attackCooldown = Math.max(28, 48 - ((en.level || 1) - 1) * 3) + Math.floor(Math.random() * 20);
                 en.attackHitApplied = false;
                 en.vx = en.facing * (useKick ? 1.6 : 0.9);
-                sfxAttack();
+                if (storyMode) {
+                  en.state = 'windup';
+                  en.stateTimer = useKick ? 28 : 18;
+                  en.attackCooldown += en.stateTimer;
+                  en.vx = 0;
+                } else sfxAttack();
               } else if (absDx > 34 || absDy > 9) {
                 const shouldRun = absDx > 110;
                 const lvlSpeed = APP_MODE === 'horde' ? Math.min(0.85, ((en.level || 1) - 1) * 0.12) : 0;
@@ -3041,7 +3301,7 @@
 
           const running = keys['ShiftLeft'] || keys['ShiftRight'];
           const moveRight = keys['ArrowRight'] || keys['KeyD'];
-          const moveLeft = keys['ArrowLeft'] || (!storyMode && keys['KeyA']);
+          const moveLeft = keys['ArrowLeft'] || keys['KeyA'];
           const moveUp = keys['ArrowUp'] || keys['KeyW'];
           const moveDown = keys['ArrowDown'] || keys['KeyS'];
 
@@ -3125,7 +3385,7 @@
                   flip: player.facing < 0, life: 8, maxLife: 8
                 });
               }
-              if (!player.attackHitApplied && player.animFrame >= 1) {
+              if (!player.attackHitApplied && player.animFrame >= (player.action === 'bass_throw' ? 2 : 1)) {
                 player.attackHitApplied = true;
                 applyAttackHitbox(player.action);
               }
@@ -3241,7 +3501,7 @@
                     sfxCatSwipe();
                     applyAttackHitbox(player.action);
                   }
-                } else if (!player.attackHitApplied && player.animFrame >= 1) {
+                } else if (!player.attackHitApplied && player.animFrame >= (player.action === 'bass_throw' ? 2 : 1)) {
                   player.attackHitApplied = true;
                   applyAttackHitbox(player.action);
                 }
@@ -3287,6 +3547,7 @@
             if (player.y > WALK_BOTTOM) player.y = WALK_BOTTOM;
 
             // Colisiones 2.5D con vehículos (cuerpo sólido en el suelo + plataforma en techo/cofre)
+            if (storyMode) resolveStoryBodies();
             let supportZ = 0;
             let ridingCar = null;
             for (const car of vehicles) {
@@ -3848,6 +4109,12 @@
                   srcX, srcY, CAR_FRAME_W, CAR_FRAME_H,
                   Math.floor(-drawW / 2), -footOff, drawW, drawH
                 );
+                if (car === transport && car.stopTime > 0 && car.stopTime < 112) {
+                  const open = Math.min(1, car.stopTime / 10, (112 - car.stopTime) / 10);
+                  const width = Math.round(32 * open);
+                  px(ctx, -12, -55, width, 40, '#151927');
+                  px(ctx, -12 + width, -55, 5, 40, '#8695a6');
+                }
                 // Flash de impacto breve (hit-flash estilo arcade)
                 if (car.hitFlash > 3) {
                   ctx.globalCompositeOperation = 'lighter';
@@ -3859,6 +4126,27 @@
                   );
                 }
                 ctx.restore();
+                const age = frameCount - car.explosionStart;
+                if (storyMode && age >= 0 && age < 16) {
+                  const radius = blastRadius * SCALE * (age + 1) / 16;
+                  ctx.save();
+                  ctx.globalAlpha = 1 - age / 16;
+                  ctx.strokeStyle = '#ffe6a3';
+                  ctx.lineWidth = 4;
+                  ctx.beginPath();
+                  ctx.ellipse(screenX, sy, radius, radius / 2, 0, 0, Math.PI * 2);
+                  ctx.stroke();
+                  ctx.restore();
+                }
+                if (car.explosionStart !== undefined && explosionSprite.naturalWidth) {
+                  const frame = explosionFrames[Math.floor((frameCount - car.explosionStart) / 3)];
+                  if (frame) {
+                    const [x, y, w, h] = frame;
+                    const scale = 2.9;
+                    ctx.drawImage(explosionSprite, x, y, w, h,
+                      screenX - w * scale / 2, sy - 12 - h * scale, w * scale, h * scale);
+                  }
+                }
               }
 
               function drawCarDebrisHD(camX) {
@@ -3903,11 +4191,24 @@
                 const sy = Math.floor(en.y * SCALE);
                 const zOffset = Math.floor(en.z * SCALE);
 
+                const fade = (en.vanish || 0) / 36;
+                if (fade > 0) {
+                  ctx.save();
+                  ctx.globalAlpha = 1 - fade;
+                  for (let i = 0; i < 16; i++) {
+                    const angle = i * Math.PI / 8;
+                    const radius = 12 + fade * (i % 2 ? 74 : 50);
+                    const x = sx + Math.cos(angle) * radius;
+                    const y = sy - 14 + Math.sin(angle) * radius * 0.6 - fade * 28;
+                    px(ctx, x, y, i % 2 ? 4 : 6, 4, i % 2 ? '#ffd34e' : '#fff2c0');
+                  }
+                  ctx.restore();
+                }
                 // Sombra suave en el suelo
                 const shadowScale = Math.max(0.45, 1 - en.z / 75);
                 const sw = Math.floor((en.state === 'ko' ? 76 : 54) * shadowScale);
                 const sh = Math.floor(12 * shadowScale);
-                px(ctx, sx - sw / 2, sy - 6, sw, sh, PAL.shadowTint);
+                px(ctx, sx - sw / 2, sy - 6, sw * (1 - fade), sh, PAL.shadowTint);
 
                 const useCombat = en.useCombatSheet && chakalAttackSpriteReady;
                 if (!useCombat && !chakalSpriteReady) return;
@@ -3924,6 +4225,10 @@
                 const drawY = Math.floor(sy - footOff - zOffset);
 
                 ctx.save();
+                ctx.globalAlpha = 1 - fade;
+                if (en.state === 'exiting') {
+                  ctx.globalAlpha = (24 - en.stateTimer) / 24;
+                }
                 ctx.translate(sx, 0);
                 if (en.facing < 0) ctx.scale(-1, 1);
                 ctx.drawImage(img, srcX, srcY, fw, fh, Math.floor(-dw / 2), drawY, dw, dh);
@@ -3934,12 +4239,20 @@
                 }
                 ctx.restore();
 
-                // Barra de vida estilo arcade sobre Chakal (mientras está vivo)
-                if (en.hp > 0) {
+                // Nivel y vida del enemigo activo
+                if (en.hp > 0 && en.state !== 'exiting') {
                   const bw = 62;
                   const bh = 7;
                   const bx = sx - bw / 2;
                   const by = sy - zOffset - 126;
+                  if (en.state === 'windup') {
+                    ctx.save();
+                    ctx.textAlign = 'center';
+                    ctx.font = 'bold 20px monospace';
+                    ctx.fillStyle = '#ffbd38';
+                    ctx.fillText('!', sx, by - 19);
+                    ctx.restore();
+                  }
                   px(ctx, bx - 1, by - 1, bw + 2, bh + 2, '#0f172a');
                   px(ctx, bx, by, bw, bh, '#7f1d1d');
                   const ratio = Math.max(0, en.hp / en.maxHp);
@@ -3948,9 +4261,9 @@
                   ctx.textAlign = 'center';
                   ctx.font = 'bold 10px monospace';
                   ctx.fillStyle = '#0f172a';
-                  ctx.fillText(en.name.toUpperCase(), sx + 1, by - 3);
+                  ctx.fillText(`Nv. ${en.level}`, sx + 1, by - 3);
                   ctx.fillStyle = '#fde047';
-                  ctx.fillText(en.name.toUpperCase(), sx, by - 4);
+                  ctx.fillText(`Nv. ${en.level}`, sx, by - 4);
                   ctx.restore();
                 }
                 drawHitZonesDebug(en, camX);
@@ -3997,6 +4310,21 @@
                 ctx.restore();
               }
 
+              function drawBass(x, y, angle, color) {
+                ctx.save();
+                ctx.translate(x, y);
+                ctx.rotate(angle);
+                ctx.fillStyle = color;
+                ctx.beginPath();
+                ctx.ellipse(-6, 0, 12, 8, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillRect(1, -2, 27, 4);
+                ctx.fillRect(26, -4, 8, 6);
+                ctx.fillStyle = '#334155';
+                ctx.fillRect(-10, -1, 36, 1);
+                ctx.restore();
+              }
+
               function drawTrumpetEffectsHD(camX) {
                 // 1. Ráfagas de aire de la trompeta de Henry (A + Adelante)
                 windPuffs.forEach((w) => {
@@ -4027,6 +4355,16 @@
                 projectiles.forEach((pr) => {
                   const sx = Math.floor((pr.x - camX) * SCALE);
                   const sy = Math.floor((pr.y - pr.z) * SCALE);
+                  if (pr.delay > 0) return;
+                  if (pr.type === 'bass') { drawBass(sx, sy, pr.rot, pr.accent); return; }
+                  if (pr.type === 'note') {
+                    ctx.save();
+                    ctx.fillStyle = pr.accent;
+                    ctx.font = pr.low ? 'bold 32px serif' : 'bold 22px serif';
+                    ctx.fillText('♪', sx - 7, sy);
+                    ctx.restore();
+                    return;
+                  }
                   const groundSy = Math.floor(pr.y * SCALE);
                   // Sombra en el piso
                   ctx.save();
@@ -4261,11 +4599,25 @@
                   const stats = storyStats();
                   px(ctx, 0, 26, NATIVE_W, 14, '#101424');
                   ctx.fillStyle = '#e2e8f0';
-                  ctx.fillText(`Nv.${player.level}  ATQ ${stats.attack}%  DEF ${stats.defense}%  ESP ${stats.special}%`, 8, 36);
+                  ctx.fillText(`Nv.${player.level}  ATQ ${stats.attack}  DEF ${stats.defense}  EXP ${storyCombat.xp}/${xpToNextLevel(player.level)}`, 8, 36);
                   px(ctx, 228, 30, 66, 6, '#343047');
                   px(ctx, 228, 30, 66 * storyCombat.charge / 100, 6, '#fbbf24');
                   ctx.fillStyle = '#fde68a';
-                  ctx.fillText(storyCombat.charge === 100 ? 'ESPECIAL LISTO · MANTÉN C' : 'ESPECIAL ' + storyCombat.charge + '%', 300, 36);
+                  ctx.fillText('ESPECIAL ' + storyCombat.charge + '%', 300, 36);
+                  if (storyCombat.levelUpFrames > 0) {
+                    const age = 90 - storyCombat.levelUpFrames;
+                    ctx.save();
+                    ctx.globalAlpha = Math.min(1, storyCombat.levelUpFrames / 20);
+                    ctx.textAlign = 'center';
+                    ctx.font = 'bold 14px monospace';
+                    const y = 66 - Math.min(10, age / 3);
+                    ctx.strokeStyle = '#111827';
+                    ctx.lineWidth = 3;
+                    const label = '¡NIVEL ' + player.level + '!';
+                    ctx.strokeText(label, NATIVE_W / 2, y);
+                    ctx.fillText(label, NATIVE_W / 2, y);
+                    ctx.restore();
+                  }
                 }
 
                 // Progreso de zona (centro-izquierda)
@@ -4428,7 +4780,7 @@
                 ctx.font = '7.5px monospace';
                 ctx.fillText('Unos tipos robaron el ukulele dorado. ¡Elige personaje y recupéralo!', NATIVE_W / 2, 74);
                 ctx.fillStyle = '#93c5fd';
-                ctx.fillText(storyMode ? 'Flechas: mover | A: golpe | B: defender | Mantén C: especial' : '←→ Elegir Personaje | I (A) Golpes | ↑↑ Saltar | ↓↓ Agachar', NATIVE_W / 2, 92);
+                ctx.fillText(storyMode ? 'WASD: mover | I + dirección: golpe | O: defensa | P: reservado' : '←→ Elegir Personaje | I (A) Golpes | ↑↑ Saltar | ↓↓ Agachar', NATIVE_W / 2, 92);
                 ctx.fillStyle = '#fde047';
                 ctx.font = 'bold 7.5px monospace';
                 ctx.fillText('SELECCIONA TU PERSONAJE (CLIC O ← / →):', NATIVE_W / 2, 106);
@@ -4455,11 +4807,11 @@
                   ctx.textAlign = 'left';
                   ctx.fillStyle = isSel ? ch.accent : '#e2e8f0';
                   ctx.font = 'bold 11px monospace';
-                  ctx.fillText(ch.name.toUpperCase(), card.x + 58, card.y + 42);
+                  ctx.fillText(ch.name.toUpperCase(), card.x + (storyMode ? 5 : 58), card.y + (storyMode ? 72 : 42));
 
                   ctx.fillStyle = '#cbd5e1';
                   ctx.font = '6.5px monospace';
-                  ctx.fillText(ch.specialty, card.x + 58, card.y + 56);
+                  ctx.fillText(ch.specialty, card.x + (storyMode ? 5 : 58), card.y + (storyMode ? 84 : 56));
                 });
 
                 // Botón PLAY
@@ -4484,8 +4836,8 @@
                   const sp = CHAR_SPRITES[card.id];
                   if (sp && sp.moveReady) {
                     const drawSize = card.id === 'gatito' ? 148 : 118;
-                    const cx = Math.floor((card.x + 30) * SCALE - drawSize / 2);
-                    const cy = Math.floor((card.y + (card.id === 'gatito' ? 38 : 48)) * SCALE - drawSize / 2);
+                    const cx = Math.floor((card.x + (storyMode ? 44 : 30)) * SCALE - drawSize / 2);
+                    const cy = Math.floor((card.y + (storyMode ? 36 : (card.id === 'gatito' ? 38 : 48))) * SCALE - drawSize / 2);
                     ctx.drawImage(
                       sp.move,
                       menuFrame * SPRITE_FRAME_W, 0 * SPRITE_FRAME_H, SPRITE_FRAME_W, SPRITE_FRAME_H,
@@ -4542,6 +4894,7 @@
                   const sortY = playerOnTop ? (player.y - 0.5) : car.y;
                   actors.push({ sortY, draw: () => drawVehicleHD(car, camX) });
                 });
+                if (transport) actors.push({ sortY: transport.y, draw: () => drawVehicleHD(transport, camX) });
                 enemies.forEach((en) => {
                   actors.push({ sortY: en.y, draw: () => drawEnemyHD(en, camX) });
                 });

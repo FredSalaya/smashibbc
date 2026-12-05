@@ -83,6 +83,31 @@
       display: none;
     }
 
+    #peer-notice, #match-ended {
+      background: #171a2e;
+      border: 2px solid #ffd147;
+      color: #f4f4f8;
+      padding: 12px 16px;
+      font-size: 14px;
+      text-align: center;
+    }
+
+    #peer-notice {
+      position: absolute;
+      top: 52px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: max-content;
+      max-width: 90%;
+      z-index: 26;
+      pointer-events: none;
+    }
+
+    #peer-notice:empty { display: none; }
+    #match-ended { margin: auto; max-width: 90%; }
+    #match-ended::backdrop { background: rgba(9, 10, 18, 0.72); }
+    #match-ended p { margin: 12px 0 16px; }
+
     #controls-hint {
       position: absolute;
       bottom: 10px;
@@ -287,6 +312,13 @@
         <div id="load-status">Preparando recursos (0%)</div>
       </div>
     </div>
+
+    <div id="peer-notice" role="status"></div>
+    <dialog id="match-ended" aria-labelledby="match-result" aria-describedby="match-reason">
+      <h2 id="match-result">Duelo terminado</h2>
+      <p id="match-reason">Tu rival se desconectó de la partida.</p>
+      <button id="btn-return-lobby" class="pixel-btn" autofocus>Volver a las salas</button>
+    </dialog>
 
     <div id="controls-hint" class="hidden">
       <strong>MOVER:</strong> ← → ↑ ↓ &nbsp;|&nbsp; <strong>CORRER/ESQUIVE:</strong> ←← o →→ &nbsp;|&nbsp;
@@ -545,8 +577,12 @@
         invulnTimer: 0
       };
 
+      function followsRemoteHorde() {
+        return IS_ONLINE && MP_ROLE === 'guest' && partner.active && APP_MODE === 'horde';
+      }
+
       function postNetPayload(payload) {
-        if (IS_ONLINE && window.parent && window.parent !== window) {
+        if (IS_ONLINE && partner.active && window.parent !== window) {
           window.parent.postMessage({ type: 'adv:net', payload }, '*');
         }
       }
@@ -821,7 +857,7 @@
       // =========================================================
       // 4. ESTADO DEL JUEGO, DOBLE TOQUE (↑↑, ↓↓, ←←) Y ANIMACIÓN
       // =========================================================
-      const STATE = { MENU: 'MENU', PLAYING: 'PLAYING' };
+      const STATE = { MENU: 'MENU', PLAYING: 'PLAYING', ENDED: 'ENDED' };
       let gameState = STATE.MENU;
       let frameCount = 0;
       let cameraX = 0;
@@ -1340,7 +1376,12 @@
         sfxStart();
         gameState = STATE.PLAYING;
         resetPlayer();
-        btnMenu.classList.remove('hidden');
+        btnMenu.classList.toggle('hidden', IS_ONLINE);
+        if (IS_ONLINE) {
+          const exitButton = document.getElementById('btn-home');
+          exitButton.textContent = '← SALAS';
+          exitButton.title = 'Salir de la partida y volver a las salas públicas';
+        }
         controlsHint.classList.remove('hidden');
         touchControls.classList.add('active');
       }
@@ -1599,7 +1640,7 @@
           if (checkAttackVsCharacter(playerAtkBox, en)) {
             const totalDmg = atkInfo.dmg + (APP_MODE === 'horde' ? (player.attackBonus || 0) : 0);
             const pushDir = en.x >= player.x ? 1 : -1;
-            if (IS_ONLINE && MP_ROLE === 'guest' && APP_MODE === 'horde') {
+            if (followsRemoteHorde()) {
               postNetPayload({ kind: 'hitEnemy', enemyId: en.id, dmg: totalDmg, pushDir, kbX: atkInfo.kbX, kbZ: atkInfo.kbZ });
             }
             hitEnemy(en, totalDmg);
@@ -1949,6 +1990,7 @@
         }
 
         window.addEventListener('keydown', (e) => {
+          if (gameState === STATE.ENDED) return;
           if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
             e.preventDefault();
           }
@@ -2053,6 +2095,7 @@
         });
 
         window.addEventListener('keyup', (e) => {
+          if (gameState === STATE.ENDED) return;
           keys[e.code] = false;
           if ((e.code === 'ArrowDown' || e.code === 'KeyS') && player.isCrouching) {
             player.isCrouching = false;
@@ -2816,6 +2859,7 @@
         }
 
         function update() {
+          if (gameState === STATE.ENDED) return;
           frameCount++;
 
           birds.forEach((b) => {
@@ -3066,7 +3110,7 @@
           const storyAttacker = storyMode ? pickStoryAttacker() : null;
           // IA y física 2.5D de enemigos NPC (Chakal)
           // En modo Horda Online como Guest, solo interpolamos suavemente las posiciones que envía el Host (sin IA conflictiva)
-          if (IS_ONLINE && MP_ROLE === 'guest' && APP_MODE === 'horde') {
+          if (followsRemoteHorde()) {
             enemies.forEach((en) => {
               if (en.hitFlash > 0) en.hitFlash--;
               if (en.targetX !== undefined) {
@@ -3682,9 +3726,33 @@
                 });
               }
 
+              document.getElementById('btn-return-lobby').addEventListener('click', () => {
+                window.parent.postMessage({ type: 'smashibbc:exit-adventure' }, window.location.origin);
+              });
+              document.getElementById('match-ended').addEventListener('cancel', event => event.preventDefault());
+
               // Recepción de paquetes del compañero desde parent (main.js -> WebRTC/WS Relay)
               window.addEventListener('message', (event) => {
-                if (!event.data || event.data.type !== 'adv:remote') return;
+                if (!IS_ONLINE || !partner.active || event.source !== window.parent ||
+                    event.origin !== window.location.origin || !event.data) return;
+                if (event.data.type === 'adv:peer-left') {
+                  const lostConnection = event.data.reason === 'connection_lost';
+                  partner.active = false;
+                  if (APP_MODE === 'smash') {
+                    gameState = STATE.ENDED;
+                    touchControls.classList.remove('active');
+                    if (lostConnection) document.getElementById('match-reason').textContent = 'Se perdió la conexión entre los jugadores.';
+                    document.getElementById('match-ended').showModal();
+                  } else if (APP_MODE === 'horde') {
+                    const notice = document.getElementById('peer-notice');
+                    notice.textContent = lostConnection
+                      ? 'Se perdió la conexión. La horda continúa en solitario.'
+                      : 'Tu compañero salió. La horda continúa en solitario.';
+                    setTimeout(() => { notice.textContent = ''; }, 8000);
+                  }
+                  return;
+                }
+                if (event.data.type !== 'adv:remote') return;
                 const msg = event.data.payload;
                 if (!msg || !msg.kind) return;
 
@@ -3747,6 +3815,8 @@
                   hordeState.totalKills = msg.totalKills;
                   hordeState.bannerFrames = msg.bannerFrames;
                   hordeState.toSpawn = msg.toSpawn;
+                  hordeState.nextId = msg.nextId ?? hordeState.nextId;
+                  hordeState.spawnCd = msg.spawnCd ?? hordeState.spawnCd;
                   // Actualizar enemigos existentes por id para interpolar suave sin saltos ni atorones
                   const byId = new Map();
                   enemies.forEach((e) => byId.set(e.id, e));
@@ -3765,6 +3835,13 @@
                     en.maxHp = se.maxHp;
                     en.level = se.level;
                     en.state = se.state;
+                    en.stateTimer = se.stateTimer ?? en.stateTimer;
+                    en.stateDuration = se.stateDuration ?? en.stateDuration;
+                    en.attackCooldown = se.attackCooldown ?? en.attackCooldown;
+                    en.attackHitApplied = !!se.attackHitApplied;
+                    en.vx = se.vx ?? 0;
+                    en.vy = se.vy ?? 0;
+                    en.vz = se.vz ?? 0;
                     en.animRow = se.animRow;
                     en.animFrame = se.animFrame;
                     en.useCombatSheet = !!se.useCombatSheet;
@@ -3785,7 +3862,7 @@
 
               function updateMultiplayerAndHorde() {
                 // 1. Actualizar al compañero (Online interpolado o Offline PC teclado)
-                if (IS_ONLINE) {
+                if (IS_ONLINE && partner.active) {
                   partner.x += (partner.targetX - partner.x) * 0.45;
                   partner.y += (partner.targetY - partner.y) * 0.45;
                   partner.z += (partner.targetZ - partner.z) * 0.45;
@@ -3813,7 +3890,7 @@
                       invulnTimer: player.invulnTimer
                     });
                   }
-                } else {
+                } else if (!IS_ONLINE) {
                   // Offline PC: P2 local
                   if (partner.attackCooldown > 0) partner.attackCooldown--;
                   if (partner.hitFlash > 0) partner.hitFlash--;
@@ -3890,7 +3967,7 @@
                 }
 
                 // 2. Gestor de Hordas (corre en Host en Online, o local en Offline)
-                if (APP_MODE === 'horde' && (!IS_ONLINE || MP_ROLE === 'host')) {
+                if (APP_MODE === 'horde' && !followsRemoteHorde()) {
                   if (hordeState.bannerFrames > 0) hordeState.bannerFrames--;
 
                   // Limpiar enemigos KO que ya terminaron animación
@@ -3955,14 +4032,14 @@
                         partner.hp = Math.min(partner.maxHp, partner.hp + 25);
                         partner.attackBonus += 3;
                       }
-                      if (IS_ONLINE) {
+                      if (IS_ONLINE && partner.active) {
                         postNetPayload({ kind: 'levelUp' });
                       }
                     }
                   }
 
                   // Sincronizar horda hacia el Guest (~15 Hz)
-                  if (IS_ONLINE && frameCount % 4 === 0) {
+                  if (IS_ONLINE && partner.active && frameCount % 4 === 0) {
                     postNetPayload({
                       kind: 'horde',
                       wave: hordeState.wave,
@@ -3970,6 +4047,8 @@
                       totalKills: hordeState.totalKills,
                       bannerFrames: hordeState.bannerFrames,
                       toSpawn: hordeState.toSpawn,
+                      nextId: hordeState.nextId,
+                      spawnCd: hordeState.spawnCd,
                       enemies: enemies.map((e) => ({
                         id: e.id,
                         level: e.level || 1,
@@ -3980,6 +4059,13 @@
                         hp: e.hp,
                         maxHp: e.maxHp,
                         state: e.state,
+                        stateTimer: e.stateTimer,
+                        stateDuration: e.stateDuration,
+                        attackCooldown: e.attackCooldown,
+                        attackHitApplied: e.attackHitApplied,
+                        vx: e.vx,
+                        vy: e.vy,
+                        vz: e.vz,
                         animRow: e.animRow,
                         animFrame: e.animFrame,
                         useCombatSheet: e.useCombatSheet,

@@ -37,6 +37,7 @@ const screens = {
   menu: document.getElementById('main-menu'),
   mpRoot: document.getElementById('mp-root'),
   mpOnline: document.getElementById('mp-online'),
+  mpLobby: document.getElementById('mp-lobby'),
   mpCreate: document.getElementById('mp-create'),
   mpJoin: document.getElementById('mp-join'),
   mpOffline: document.getElementById('mp-offline'),
@@ -80,9 +81,17 @@ const selectInputDelay = document.getElementById('select-input-delay');
 const selectLocalP1 = document.getElementById('select-local-p1');
 const selectLocalP2 = document.getElementById('select-local-p2');
 const selectOnlineChar = document.getElementById('select-online-char');
-const roomCodeDisplay = document.getElementById('room-code-display');
 const createStatus = document.getElementById('create-status');
 const joinStatus = document.getElementById('join-status');
+
+const publicRooms = document.getElementById('public-rooms');
+const directoryStatus = document.getElementById('directory-status');
+const lobbyTitle = document.getElementById('lobby-title');
+const lobbyMembers = document.getElementById('lobby-members');
+const lobbyStatus = document.getElementById('lobby-status');
+const lobbyStart = document.getElementById('btn-lobby-start');
+let currentRoom = null;
+let disconnectReason = null;
 
 // Populate character selects
 function populateCharacterSelect(selectEl, defaultId) {
@@ -204,17 +213,17 @@ function setStatus(el, text, isError = false) {
 }
 
 function cleanupOnline() {
-  if (transport) {
-    transport.close();
-    transport = null;
-  }
-  if (signaling) {
-    signaling.close();
-    signaling = null;
-  }
+  const oldTransport = transport;
+  const oldSignaling = signaling;
+  signaling = null;
+  transport = null;
+  currentRoom = null;
+  disconnectReason = null;
+  oldSignaling?.send({ type: 'leave_room' });
+  oldTransport?.close();
+  oldSignaling?.close();
   rollback = null;
   localPlayerId = null;
-  roomCodeDisplay.classList.add('hidden');
   setStatus(createStatus, '');
   setStatus(joinStatus, '');
 }
@@ -276,16 +285,13 @@ btnMenuMultiplayer.addEventListener('click', () => {
 });
 
 btnMpRootBack.addEventListener('click', () => showScreen('menu'));
-btnMpOnline.addEventListener('click', () => {
-  cleanupOnline();
-  showScreen('mpOnline');
-});
+btnMpOnline.addEventListener('click', openDirectory);
 btnMpOffline.addEventListener('click', () => {
   cleanupOnline();
   showScreen('mpOffline');
 });
 
-btnMpOnlineBack.addEventListener('click', () => showScreen('mpRoot'));
+btnMpOnlineBack.addEventListener('click', () => { cleanupOnline(); showScreen('mpRoot'); });
 btnOnlineCreateView.addEventListener('click', () => {
   cleanupOnline();
   showScreen('mpCreate');
@@ -297,14 +303,8 @@ btnOnlineJoinView.addEventListener('click', () => {
   inputRoomCode.focus();
 });
 
-btnMpCreateBack.addEventListener('click', () => {
-  cleanupOnline();
-  showScreen('mpOnline');
-});
-btnMpJoinBack.addEventListener('click', () => {
-  cleanupOnline();
-  showScreen('mpOnline');
-});
+btnMpCreateBack.addEventListener('click', openDirectory);
+btnMpJoinBack.addEventListener('click', openDirectory);
 btnMpOfflineBack.addEventListener('click', () => showScreen('mpRoot'));
 
 // Mode toggles
@@ -326,11 +326,12 @@ btnOfflineModeSmash.addEventListener('click', () => setOfflineMode(GAME_MODE.SMA
 btnOfflineModeHorde.addEventListener('click', () => setOfflineMode(GAME_MODE.HORDE));
 
 window.addEventListener('message', (event) => {
-  if (!event.data) return;
+  if (event.source !== adventureFrame.contentWindow || event.origin !== location.origin || !event.data) return;
   if (event.data.type === 'smashibbc:exit-adventure') {
-    cleanupOnline();
+    const wasOnline = playType === 'online';
     playType = 'idle';
-    showScreen('menu');
+    if (wasOnline) openDirectory();
+    else { cleanupOnline(); showScreen('menu'); }
   } else if (event.data.type === 'adv:net' && transport?.isOpen()) {
     transport.sendRaw(encodeAdvJsonPacket(event.data.payload));
   }
@@ -347,6 +348,7 @@ function launchAdventureEngine({ mode, charId, partnerId, online = false, role =
   showScreen('adventure');
   adventureFrame.src = `/adventure.html?${qs.toString()}`;
   adventureFrame.onload = () => {
+    if (online && disconnectReason) notifyPeerLeft();
     try {
       adventureFrame.contentWindow?.focus();
     } catch {
@@ -374,45 +376,112 @@ btnStartLocal.addEventListener('click', () => {
 // ============================================================================
 // 4. Online Match (WebRTC + Rollback)
 // ============================================================================
-function startOnlineSession(action) {
+function renderDirectory(rooms) {
+  const available = rooms.filter(room => room.playerCount < room.maxPlayers);
+  publicRooms.replaceChildren();
+  for (const room of available) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'public-room';
+    button.dataset.roomCode = room.roomCode;
+    const mode = room.gameMode === GAME_MODE.HORDE ? 'Horda' : 'Smash';
+    button.textContent = `${mode} · ${room.roomCode} · ${room.playerCount}/${room.maxPlayers} jugadores · Unirse`;
+    publicRooms.append(button);
+  }
+  setStatus(directoryStatus, available.length ? '' : 'Aún no hay salas abiertas. Puedes crear la primera.');
+}
+
+function openDirectory() {
+  showScreen('mpOnline');
+  publicRooms.replaceChildren();
+  startOnlineSession('browse');
+}
+
+function renderLobby(room) {
+  currentRoom = room;
+  showScreen('mpLobby');
+  const isHost = room.hostId === localPlayerId;
+  lobbyTitle.textContent = `${room.gameMode === GAME_MODE.HORDE ? 'Horda' : 'Smash'} · Sala ${room.roomCode}`;
+  lobbyMembers.replaceChildren();
+  for (const member of room.players) {
+    const item = document.createElement('li');
+    const character = CHARACTER_ROSTER.find(ch => ch.id === member.characterId);
+    const labels = [character?.name ?? 'Jugador'];
+    if (member.playerId === localPlayerId) labels.push('tú');
+    if (member.playerId === room.hostId) labels.push('anfitrión');
+    item.textContent = labels.join(' · ');
+    lobbyMembers.append(item);
+  }
+  lobbyStart.hidden = !isHost;
+  lobbyStart.disabled = room.players.length < 2;
+  setStatus(lobbyStatus, room.players.length < 2 ? 'Esperando al segundo jugador…' :
+    isHost ? 'Ambos jugadores están listos.' : 'Esperando a que el anfitrión inicie la partida…');
+}
+
+function notifyPeerLeft() {
+  adventureFrame.contentWindow?.postMessage({ type: 'adv:peer-left', reason: disconnectReason }, location.origin);
+}
+
+function startOnlineSession(action, roomCode = '') {
   cleanupOnline();
-  const statusEl = action === 'create' ? createStatus : joinStatus;
+  const statusEl = action === 'create' ? createStatus : activeScreen === 'mpJoin' ? joinStatus : directoryStatus;
   const url = inputServerUrl.value.trim();
-
-  if (!url) {
-    setStatus(statusEl, 'Configura la URL del servidor.', true);
+  if (!url || (action === 'join' && !roomCode)) {
+    setStatus(statusEl, !url ? 'Configura la URL del servidor.' : 'Escribe el código de la sala.', true);
     return;
   }
 
-  const roomCodeToJoin = inputRoomCode.value.trim().toUpperCase();
-  if (action === 'join' && !roomCodeToJoin) {
-    setStatus(statusEl, 'Escribe un código de sala.', true);
-    return;
-  }
-
-  setStatus(statusEl, 'Conectando...');
-  signaling = new SignalingClient(url);
-
-  signaling.on('error', (msg) => {
-    setStatus(statusEl, msg.message || 'Error de conexión', true);
+  setStatus(statusEl, 'Conectando…');
+  const session = new SignalingClient(url);
+  signaling = session;
+  const on = (type, handler) => session.on(type, msg => {
+    if (signaling === session) handler(msg);
   });
-
-  signaling.on('room_created', (msg) => {
+  const status = () => activeScreen === 'mpLobby' ? lobbyStatus : statusEl;
+  on('error', msg => {
+    if (activeScreen === 'mpLobby' && currentRoom?.players) renderLobby(currentRoom);
+    setStatus(status(), msg.message || 'Error de conexión.', true);
+  });
+  on('rooms_list', msg => renderDirectory(msg.rooms));
+  const joined = msg => {
     localPlayerId = msg.playerId;
     matchSeed = msg.seed;
     activeGameMode = msg.gameMode || selectedOnlineMode;
-    roomCodeDisplay.textContent = msg.roomCode;
-    roomCodeDisplay.classList.remove('hidden');
-    setStatus(createStatus, 'Esperando jugador...');
+    currentRoom = { roomCode: msg.roomCode };
+    if (!msg.public) setStatus(status(), 'Esperando al otro jugador…');
+  };
+  on('room_created', joined);
+  on('room_joined', joined);
+  on('room_state', renderLobby);
+  function connectionEnded(reason = 'connection_lost') {
+    if (activeScreen === 'adventure' && playType === 'online') {
+      cleanupOnline();
+      disconnectReason = reason;
+      notifyPeerLeft();
+      return;
+    }
+    if (activeScreen === 'mpLobby' || currentRoom) {
+      openDirectory();
+      return;
+    }
+    cleanupOnline();
+    publicRooms.replaceChildren();
+    setStatus(statusEl, 'Sin conexión con el servidor. Vuelve a intentar.', true);
+  }
+  function signalingLost() {
+    if (transport) transport.loseRelay();
+    else connectionEnded();
+  }
+  on('close', signalingLost);
+  on('room_closed', msg => {
+    if (msg.reason === 'connection_lost') signalingLost();
+    else connectionEnded('left');
+  });
+  on('peer_left', () => {
+    if (transport) connectionEnded('left');
   });
 
-  signaling.on('room_joined', (msg) => {
-    localPlayerId = msg.playerId;
-    matchSeed = msg.seed;
-    setStatus(joinStatus, 'Conectando P2P...');
-  });
-
-  signaling.on('room_ready', (msg) => {
+  on('room_ready', (msg) => {
     matchSeed = msg.seed;
     activeGameMode = msg.gameMode || GAME_MODE.SMASH;
     if (Array.isArray(msg.characters) && msg.characters.length > 0) {
@@ -420,10 +489,11 @@ function startOnlineSession(action) {
     }
 
     const remotePlayerId = localPlayerId === 0 ? 1 : 0;
-    const isInitiator = localPlayerId === 0;
+    const isInitiator = localPlayerId === (msg.hostId ?? 0);
     const inputDelay = Number(selectInputDelay.value) || 2;
 
-    setStatus(statusEl, 'Iniciando partida...');
+    lobbyStart.disabled = true;
+    setStatus(status(), 'Conectando a los jugadores…');
 
     rollback = new RollbackManager({
       playerCount: msg.playerCount || 2,
@@ -440,6 +510,7 @@ function startOnlineSession(action) {
       remotePlayerId,
       isInitiator,
       onOpen: () => {
+        if (session !== signaling) return;
         playType = 'online';
         const myChar = activeCharacterIds[localPlayerId] || selectOnlineChar.value || 'samy';
         const peerChar = activeCharacterIds[remotePlayerId] || 'henry';
@@ -472,12 +543,7 @@ function startOnlineSession(action) {
       onPingUpdate: (pingMs) => {
         rollback?.setPing(pingMs);
       },
-      onClose: () => {
-        if (activeScreen === 'adventure' && playType === 'online') {
-          cleanupOnline();
-          showScreen('mpOnline');
-        }
-      },
+      onClose: () => { if (session === signaling) connectionEnded(); },
     });
 
     if (isInitiator) {
@@ -487,30 +553,33 @@ function startOnlineSession(action) {
     }
   });
 
-  signaling.on('peer_left', () => {
-    if ((activeScreen === 'arena' || activeScreen === 'adventure') && playType === 'online') {
-      cleanupOnline();
-      showScreen('mpOnline');
-    }
+  session.connect().then(() => {
+    if (signaling !== session) return;
+    const character = selectOnlineChar.value || 'samy';
+    if (action === 'create') session.createRoom(2, character, selectedOnlineMode, true);
+    else if (action === 'join') session.joinRoom(roomCode, character);
+    else session.send({ type: 'list_rooms' });
+  }).catch(() => {
+    if (signaling === session) setStatus(status(), 'No se pudo conectar al servidor.', true);
   });
-
-  signaling
-    .connect()
-    .then(() => {
-      const selectedChar = selectOnlineChar.value || 'samy';
-      if (action === 'create') {
-        signaling.createRoom(2, selectedChar, selectedOnlineMode);
-      } else {
-        signaling.joinRoom(roomCodeToJoin, selectedChar);
-      }
-    })
-    .catch(() => {
-      setStatus(statusEl, 'No se pudo conectar al servidor.', true);
-    });
 }
 
+publicRooms.addEventListener('click', e => {
+  const room = e.target.closest('[data-room-code]');
+  if (!room) return;
+  publicRooms.replaceChildren();
+  startOnlineSession('join', room.dataset.roomCode);
+});
+document.getElementById('btn-refresh-rooms').addEventListener('click', openDirectory);
+document.getElementById('btn-lobby-leave').addEventListener('click', openDirectory);
+lobbyStart.addEventListener('click', () => {
+  if (currentRoom?.hostId !== localPlayerId || currentRoom.players.length < 2) return;
+  lobbyStart.disabled = true;
+  signaling?.send({ type: 'start_game' });
+});
 btnCreateRoom.addEventListener('click', () => startOnlineSession('create'));
-btnJoinRoom.addEventListener('click', () => startOnlineSession('join'));
+btnJoinRoom.addEventListener('click', () => startOnlineSession('join', inputRoomCode.value.trim()));
+inputServerUrl.addEventListener('change', () => { if (activeScreen === 'mpOnline') openDirectory(); });
 
 // Arena controls
 btnArenaExit.addEventListener('click', () => {

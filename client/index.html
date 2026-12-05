@@ -209,17 +209,6 @@
         background: #1d2448;
       }
 
-      .room-code-big {
-        text-align: center;
-        padding: 12px;
-        background: #0f172a;
-        border: 2px dashed var(--accent);
-        color: var(--accent);
-        font-size: 1.6rem;
-        font-weight: 800;
-        letter-spacing: 0.28em;
-      }
-
       .status-msg {
         text-align: center;
         font-size: 0.8rem;
@@ -251,6 +240,84 @@
         gap: 8px;
         margin-top: 10px;
       }
+
+      .room-screen {
+        justify-content: flex-start;
+        gap: 0;
+        overflow-y: auto;
+        padding: clamp(16px, 4vw, 48px);
+      }
+
+      .room-panel {
+        margin: auto;
+        width: min(100%, 520px);
+        display: grid;
+        gap: 18px;
+      }
+
+      .room-panel .menu-title {
+        text-align: left;
+        overflow-wrap: anywhere;
+      }
+
+      .room-section {
+        background: var(--panel);
+        border: 2px solid var(--border);
+        padding: clamp(12px, 4vw, 20px);
+      }
+
+      .room-tools, .room-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .room-tools {
+        justify-content: space-between;
+      }
+
+      .room-tools h2, .room-section h2 {
+        margin: 0;
+        font-size: 1rem;
+      }
+
+      .room-actions .menu-btn { flex: 1 1 160px; }
+      .room-panel .status-msg { text-align: left; margin: 12px 0 0; line-height: 1.5; }
+      .room-panel .status-msg:empty { display: none; }
+
+      #public-rooms, #lobby-members {
+        display: grid;
+        gap: 8px;
+        list-style: none;
+        padding: 0;
+        margin: 12px 0 0;
+      }
+
+      #public-rooms { max-height: 34vh; overflow-y: auto; }
+      #public-rooms:empty { margin: 0; }
+
+      .public-room, #lobby-members li {
+        padding: 12px;
+        border: 1px solid var(--border);
+        border-left: 3px solid var(--accent);
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.4;
+      }
+
+      .public-room {
+        width: 100%;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+
+      .public-room:hover { border-color: var(--accent); }
+      .room-screen :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      .room-panel .menu-btn:disabled { opacity: 0.5; cursor: default; }
+      .room-panel .menu-btn[hidden] { display: none; }
+      .room-panel details summary { min-height: 32px; padding: 8px; }
 
       /* 3A. Contenedor Pantalla Completa Modo Aventura (PLAY) */
       #adventure-shell {
@@ -466,15 +533,23 @@
     </section>
 
     <!-- 2C. Online: Crear Sala / Unirse a Sala -->
-    <section id="mp-online" class="clean-screen hidden">
-      <h1 class="menu-title">ONLINE</h1>
-      <div class="menu-stack">
+    <section id="mp-online" class="clean-screen room-screen hidden" aria-labelledby="directory-title">
+      <div class="room-panel">
+        <h1 id="directory-title" class="menu-title">SALAS PÚBLICAS</h1>
         <label class="menu-field">
           Personaje
           <select id="select-online-char"></select>
         </label>
+        <section class="room-section" aria-labelledby="rooms-heading">
+          <div class="room-tools">
+            <h2 id="rooms-heading">Salas disponibles</h2>
+            <button id="btn-refresh-rooms" class="menu-btn subtle">Actualizar</button>
+          </div>
+          <div id="public-rooms"></div>
+          <p id="directory-status" class="status-msg" role="status"></p>
+        </section>
         <button id="btn-online-create-view" class="menu-btn primary">CREAR SALA</button>
-        <button id="btn-online-join-view" class="menu-btn">UNIRSE A SALA</button>
+        <button id="btn-online-join-view" class="menu-btn subtle">Entrar con código</button>
         <details class="net-advanced">
           <summary>⚙ Ajustes de red</summary>
           <div class="adv-body">
@@ -498,15 +573,14 @@
 
     <!-- 2D. Online -> Crear Sala (Smash / Horda) -->
     <section id="mp-create" class="clean-screen hidden">
-      <h1 class="menu-title">CREAR SALA</h1>
+      <h1 class="menu-title">CREAR SALA PÚBLICA</h1>
       <div class="menu-stack">
         <div class="mode-toggle">
           <button id="btn-create-mode-smash" class="mode-pill selected">SMASH</button>
           <button id="btn-create-mode-horde" class="mode-pill">HORDA</button>
         </div>
         <button id="btn-create-room" class="menu-btn primary">CREAR</button>
-        <div id="room-code-display" class="room-code-big hidden">----</div>
-        <div id="create-status" class="status-msg"></div>
+        <div id="create-status" class="status-msg" role="status"></div>
         <button id="btn-mp-create-back" class="menu-btn subtle">← Volver</button>
       </div>
     </section>
@@ -526,8 +600,23 @@
           />
         </label>
         <button id="btn-join-room" class="menu-btn primary">ENTRAR</button>
-        <div id="join-status" class="status-msg"></div>
+        <div id="join-status" class="status-msg" role="status"></div>
         <button id="btn-mp-join-back" class="menu-btn subtle">← Volver</button>
+      </div>
+    </section>
+
+    <section id="mp-lobby" class="clean-screen room-screen hidden" aria-labelledby="lobby-title">
+      <div class="room-panel">
+        <h1 id="lobby-title" class="menu-title">Sala de espera</h1>
+        <section class="room-section" aria-labelledby="members-heading">
+          <h2 id="members-heading">Jugadores</h2>
+          <ul id="lobby-members"></ul>
+          <p id="lobby-status" class="status-msg" role="status"></p>
+        </section>
+        <div class="room-actions">
+          <button id="btn-lobby-start" type="button" class="menu-btn primary" hidden disabled>Iniciar partida</button>
+          <button id="btn-lobby-leave" type="button" class="menu-btn subtle">Salir de la sala</button>
+        </div>
       </div>
     </section>
 

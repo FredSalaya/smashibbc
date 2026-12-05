@@ -1,7 +1,9 @@
 # El Ukulele Dorado — Prototipo Nivel 1 + Plantilla de Sprite Sheets
 
 ## Cómo abrir el juego
-Abre `index.html` en cualquier navegador moderno (Chrome, Edge, Safari o Firefox). No requiere servidor ni dependencias.
+Para desarrollo local, instala las dependencias con `npm --prefix client ci` y arranca el cliente con `npm --prefix client run dev`. Abre la dirección que imprime Vite.
+
+Para probar las salas públicas, instala también las dependencias con `npm --prefix server ci` y ejecuta `npm --prefix server start` en otra terminal. Entra desde dos pestañas a **Multiplayer → Online** con el mismo servidor de señalización. Crea una sala de Smash u Horda desde una pestaña y entra desde el listado de la otra. El anfitrión inicia la partida cuando los dos están en la sala. La beta admite dos jugadores por partida.
 
 ## Controles
 - **Mover (2.5D):** Flechas `← → ↑ ↓` o `WASD`

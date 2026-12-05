@@ -60,7 +60,11 @@ export class WebRTCTransport {
     this.onPacket = onPacket;
     this.onPingUpdate = onPingUpdate;
 
-    this.pc = new RTCPeerConnection({ iceServers });
+    try {
+      this.pc = new RTCPeerConnection({ iceServers });
+    } catch {
+      this.pc = null;
+    }
     this.dc = null;
     this.pendingIce = [];
     this.remoteDescSet = false;
@@ -69,9 +73,19 @@ export class WebRTCTransport {
     this.fallbackTimer = null;
     this.opened = false;
     this.useRelay = false;
+    this.relayAvailable = true;
     this.closed = false;
 
-    this._setupPeerConnection();
+    this._unsubscribeRelay = this.signaling.on('relay', (msg) => {
+      if (msg.from !== this.remotePlayerId || typeof msg.payload !== 'string') return;
+      if (!this.useRelay) {
+        this._activateRelayFallback();
+      }
+      this._handleIncomingBuffer(base64ToBuffer(msg.payload));
+    });
+
+    if (this.pc) this._setupPeerConnection();
+    else queueMicrotask(() => this._activateRelayFallback());
   }
 
   _setupPeerConnection() {
@@ -86,17 +100,15 @@ export class WebRTCTransport {
 
     this.pc.oniceconnectionstatechange = () => {
       const state = this.pc.iceConnectionState;
-      if ((state === 'failed' || state === 'disconnected') && !this.opened) {
+      if (state === 'failed' || state === 'disconnected') {
         this._activateRelayFallback();
       }
     };
 
     this.pc.onconnectionstatechange = () => {
       const state = this.pc.connectionState;
-      if (state === 'failed' && !this.opened) {
+      if (state === 'disconnected' || state === 'failed' || state === 'closed') {
         this._activateRelayFallback();
-      } else if ((state === 'disconnected' || state === 'failed' || state === 'closed') && !this.useRelay) {
-        this.close();
       }
     };
 
@@ -117,14 +129,6 @@ export class WebRTCTransport {
       this._handleSignal(msg.payload);
     });
 
-    this._unsubscribeRelay = this.signaling.on('relay', (msg) => {
-      if (msg.from !== this.remotePlayerId || typeof msg.payload !== 'string') return;
-      if (!this.opened) {
-        this._activateRelayFallback();
-      }
-      this._handleIncomingBuffer(base64ToBuffer(msg.payload));
-    });
-
     // If direct P2P doesn't open within 3.5s (e.g. mobile 4G/5G symmetric NAT), switch to WS relay
     this.fallbackTimer = setTimeout(() => {
       if (!this.opened && !this.closed) {
@@ -133,8 +137,17 @@ export class WebRTCTransport {
     }, P2P_FALLBACK_TIMEOUT_MS);
   }
 
+  loseRelay() {
+    this.relayAvailable = false;
+    if (this.useRelay || this.dc?.readyState !== 'open') this.close();
+  }
+
   _activateRelayFallback() {
     if (this.closed || this.useRelay) return;
+    if (!this.relayAvailable) {
+      this.close();
+      return;
+    }
     this.useRelay = true;
     if (this.fallbackTimer) {
       clearTimeout(this.fallbackTimer);
@@ -156,7 +169,7 @@ export class WebRTCTransport {
         clearTimeout(this.fallbackTimer);
         this.fallbackTimer = null;
       }
-      this.useRelay = false;
+      if (this.closed) return;
       if (!this.opened) {
         this.opened = true;
         this._startPingLoop();
@@ -165,9 +178,7 @@ export class WebRTCTransport {
     };
 
     dc.onclose = () => {
-      if (!this.useRelay) {
-        this.close();
-      }
+      this._activateRelayFallback();
     };
 
     dc.onmessage = (event) => {
@@ -196,7 +207,7 @@ export class WebRTCTransport {
   }
 
   async start() {
-    if (!this.isInitiator) return;
+    if (!this.isInitiator || !this.pc) return;
     const offer = await this.pc.createOffer();
     await this.pc.setLocalDescription(offer);
     this.signaling.sendSignal(this.remotePlayerId, {
@@ -268,10 +279,16 @@ export class WebRTCTransport {
 
   sendRaw(arrayBuffer) {
     if (!this.isOpen()) return;
-    if (this.dc && this.dc.readyState === 'open') {
-      this.dc.send(arrayBuffer);
-    } else if (this.useRelay) {
+    if (this.useRelay) {
       this.signaling.sendRelay(this.remotePlayerId, bufferToBase64(arrayBuffer));
+    } else {
+      try {
+        this.dc.send(arrayBuffer);
+      } catch {
+        this._activateRelayFallback();
+        if (this.closed) return;
+        this.signaling.sendRelay(this.remotePlayerId, bufferToBase64(arrayBuffer));
+      }
     }
   }
 

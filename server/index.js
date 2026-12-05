@@ -7,12 +7,7 @@ const HOST = process.env.HOST || '0.0.0.0';
 const HEARTBEAT_INTERVAL_MS = 25000;
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-/**
- * Room store: Map<roomCode, { code, seed, maxPlayers, peers: Map<playerId, ws> }>
- */
-const rooms = new Map();
-
-function generateRoomCode(length = 4) {
+function generateRoomCode(rooms, length = 4) {
   for (let attempt = 0; attempt < 32; attempt++) {
     let code = '';
     const bytes = crypto.randomBytes(length);
@@ -41,30 +36,85 @@ function findFreePlayerId(room) {
   return -1;
 }
 
-function leaveCurrentRoom(ws) {
-  const { roomCode, playerId } = ws.meta || {};
-  if (!roomCode) return;
+function publicRoomInfo(room) {
+  return {
+    roomCode: room.code,
+    name: `${room.gameMode === 'horde' ? 'Horda' : 'Smash'} ${room.code}`,
+    gameMode: room.gameMode,
+    playerCount: room.peers.size,
+    maxPlayers: room.maxPlayers,
+    hostId: room.hostId,
+    hostCharacterId: room.characters.get(room.hostId),
+  };
+}
 
-  const room = rooms.get(roomCode);
+function roomDirectory(rooms) {
+  return {
+    type: 'rooms_list',
+    rooms: Array.from(rooms.values())
+      .filter(room => room.public && !room.started)
+      .map(publicRoomInfo),
+  };
+}
+
+function updateDirectory({ rooms, subscribers }) {
+  const message = roomDirectory(rooms);
+  for (const ws of subscribers) sendJson(ws, message);
+}
+
+function broadcastRoomState(room) {
+  const players = Array.from(room.characters, ([playerId, characterId]) => ({ playerId, characterId }));
+  const message = { type: 'room_state', ...publicRoomInfo(room), players };
+  for (const peer of room.peers.values()) sendJson(peer, message);
+}
+
+function startMatch(room) {
+  room.started = true;
+  const characters = Array.from({ length: room.maxPlayers }, (_, id) => room.characters.get(id) || 'samy');
+  const message = {
+    type: 'room_ready',
+    roomCode: room.code,
+    playerCount: room.peers.size,
+    seed: room.seed,
+    gameMode: room.gameMode,
+    hostId: room.hostId,
+    characters,
+  };
+  for (const peer of room.peers.values()) sendJson(peer, message);
+}
+
+function leaveCurrentRoom(ws, lobby, reason = 'left') {
+  const { roomCode, playerId } = ws.meta;
+  if (!roomCode) return;
+  const room = lobby.rooms.get(roomCode);
   ws.meta = {};
   if (!room) return;
 
   room.peers.delete(playerId);
-
-  for (const [, peerWs] of room.peers.entries()) {
-    sendJson(peerWs, {
-      type: 'peer_left',
-      roomCode,
-      peerId: playerId,
-    });
+  room.characters.delete(playerId);
+  if (room.public && room.started) {
+    for (const peer of room.peers.values()) {
+      peer.meta = {};
+      sendJson(peer, { type: 'room_closed', roomCode, peerId: playerId, reason });
+    }
+    lobby.rooms.delete(roomCode);
+    return;
   }
 
-  if (room.peers.size === 0) {
-    rooms.delete(roomCode);
+  for (const peer of room.peers.values()) {
+    sendJson(peer, { type: 'peer_left', roomCode, peerId: playerId });
   }
+  if (!room.peers.size) {
+    lobby.rooms.delete(roomCode);
+  } else if (room.public) {
+    if (room.hostId === playerId) room.hostId = room.peers.keys().next().value;
+    broadcastRoomState(room);
+  }
+  if (room.public) updateDirectory(lobby);
 }
 
-function handleMessage(ws, raw) {
+function handleMessage(ws, raw, lobby) {
+  const { rooms } = lobby;
   let msg;
   try {
     msg = JSON.parse(raw.toString('utf8'));
@@ -79,15 +129,36 @@ function handleMessage(ws, raw) {
   }
 
   switch (msg.type) {
+    case 'list_rooms': {
+      lobby.subscribers.add(ws);
+      sendJson(ws, roomDirectory(rooms));
+      break;
+    }
+
+    case 'start_game': {
+      const room = rooms.get(ws.meta.roomCode);
+      if (!room?.public || room.started || ws.meta.playerId !== room.hostId || room.peers.size !== 2) {
+        sendJson(ws, { type: 'error', message: 'Solo el anfitrión puede comenzar una sala con dos jugadores.' });
+        return;
+      }
+      startMatch(room);
+      updateDirectory(lobby);
+      break;
+    }
+
     case 'create_room': {
-      leaveCurrentRoom(ws);
-      const maxPlayers = Math.min(4, Math.max(2, Number(msg.maxPlayers) || 2));
-      const roomCode = generateRoomCode(4);
+      leaveCurrentRoom(ws, lobby);
+      const isPublic = msg.public === true;
+      const maxPlayers = isPublic ? 2 : Math.min(4, Math.max(2, Math.trunc(Number(msg.maxPlayers)) || 2));
+      const roomCode = generateRoomCode(rooms);
       const seed = generateMatchSeed();
       const characterId = typeof msg.characterId === 'string' ? msg.characterId : 'samy';
       const gameMode = msg.gameMode === 'horde' ? 'horde' : 'smash';
       const room = {
         code: roomCode,
+        public: isPublic,
+        started: false,
+        hostId: 0,
         seed,
         maxPlayers,
         gameMode,
@@ -105,12 +176,16 @@ function handleMessage(ws, raw) {
         seed,
         characterId,
         gameMode,
+        public: isPublic,
       });
+      if (isPublic) {
+        broadcastRoomState(room);
+        updateDirectory(lobby);
+      }
       break;
     }
 
     case 'join_room': {
-      leaveCurrentRoom(ws);
       const roomCode = String(msg.roomCode || '')
         .trim()
         .toUpperCase();
@@ -120,12 +195,21 @@ function handleMessage(ws, raw) {
         return;
       }
 
+      if (room.public && room.started) {
+        sendJson(ws, { type: 'error', message: 'La partida ya comenzó.' });
+        return;
+      }
+      if (roomCode === ws.meta.roomCode) {
+        if (room.public) broadcastRoomState(room);
+        return;
+      }
       const playerId = findFreePlayerId(room);
       if (playerId === -1) {
         sendJson(ws, { type: 'error', message: `Room "${roomCode}" is full` });
         return;
       }
 
+      leaveCurrentRoom(ws, lobby);
       const existingPeerIds = Array.from(room.peers.keys());
       const characterId = typeof msg.characterId === 'string' ? msg.characterId : 'henry';
       room.peers.set(playerId, ws);
@@ -139,6 +223,8 @@ function handleMessage(ws, raw) {
         maxPlayers: room.maxPlayers,
         seed: room.seed,
         peers: existingPeerIds,
+        gameMode: room.gameMode,
+        public: room.public,
         characterId,
       });
 
@@ -153,21 +239,11 @@ function handleMessage(ws, raw) {
         }
       }
 
-      if (room.peers.size === room.maxPlayers) {
-        const characters = [];
-        for (let i = 0; i < room.maxPlayers; i++) {
-          characters.push(room.characters.get(i) || 'samy');
-        }
-        for (const [, peerWs] of room.peers.entries()) {
-          sendJson(peerWs, {
-            type: 'room_ready',
-            roomCode,
-            playerCount: room.peers.size,
-            seed: room.seed,
-            gameMode: room.gameMode,
-            characters,
-          });
-        }
+      if (room.public) {
+        broadcastRoomState(room);
+        updateDirectory(lobby);
+      } else if (room.peers.size === room.maxPlayers) {
+        startMatch(room);
       }
       break;
     }
@@ -201,7 +277,7 @@ function handleMessage(ws, raw) {
     }
 
     case 'leave_room': {
-      leaveCurrentRoom(ws);
+      leaveCurrentRoom(ws, lobby);
       break;
     }
 
@@ -211,6 +287,8 @@ function handleMessage(ws, raw) {
 }
 
 export function createSignalingServer() {
+  const rooms = new Map();
+  const lobby = { rooms, subscribers: new Set() };
   const server = http.createServer((req, res) => {
     if (req.url === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -238,15 +316,19 @@ export function createSignalingServer() {
       ws.isAlive = true;
     });
 
-    ws.on('message', (data) => handleMessage(ws, data));
-    ws.on('close', () => leaveCurrentRoom(ws));
-    ws.on('error', () => leaveCurrentRoom(ws));
+    ws.on('message', data => handleMessage(ws, data, lobby));
+    const disconnect = () => {
+      lobby.subscribers.delete(ws);
+      leaveCurrentRoom(ws, lobby, 'connection_lost');
+    };
+    ws.on('close', disconnect);
+    ws.on('error', disconnect);
   });
 
   const heartbeat = setInterval(() => {
     for (const ws of wss.clients) {
       if (!ws.isAlive) {
-        leaveCurrentRoom(ws);
+        leaveCurrentRoom(ws, lobby, 'connection_lost');
         ws.terminate();
         continue;
       }

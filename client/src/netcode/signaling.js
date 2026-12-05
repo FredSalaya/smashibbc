@@ -63,8 +63,8 @@ export class SignalingClient {
     }
   }
 
-  createRoom(maxPlayers = 2, characterId = 'samy', gameMode = 'smash') {
-    this.send({ type: 'create_room', maxPlayers, characterId, gameMode });
+  createRoom(maxPlayers = 2, characterId = 'samy', gameMode = 'smash', publicRoom = false) {
+    this.send({ type: 'create_room', maxPlayers, characterId, gameMode, public: publicRoom });
   }
 
   joinRoom(roomCode, characterId = 'henry') {

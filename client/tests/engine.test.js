@@ -179,3 +179,16 @@ test('horde mode spawns level-1 1HP NPCs, pauses between waves, scales waves, an
   assert.equal(s.horde.npcs[0].level, 2);
   assert.ok(s.horde.npcs[0].maxHp > 1, 'Wave 2 NPC HP should scale above 1');
 });
+
+test('Smash gives each fighter 10000 HP per stock and ends after the last KO', () => {
+  let state = createInitialState();
+  assert.ok(state.players.every(p => p.hp === 10000 && p.stocks === 3 && p.level === 1));
+  for (let remaining = 2; remaining >= 0; remaining--) {
+    state.players[1].hp = 0;
+    state = step(state, [0, 0]);
+    assert.equal(state.players[1].stocks, remaining);
+    assert.equal(state.players[1].hp, remaining ? 10000 : 0);
+    while (state.players[1].state === PLAYER_STATE.RESPAWN) state = step(state, [0, 0]);
+  }
+  assert.equal(state.winnerId, 0);
+});

@@ -13,6 +13,7 @@ import {
   FIGHTER_HEIGHT,
   FIGHTER_WIDTH,
   GAME_MODE,
+  SMASH_HP_PER_DAMAGE,
   GRAVITY,
   GROUND_ACCEL,
   GROUND_FRICTION,
@@ -533,6 +534,8 @@ function applyHit(state, attacker, defender, attack, hitbox) {
   if (isShielding) {
     // Blocked by shield: reduced damage, heavy shield drain, small pushback
     const chipDamage = Math.round(attack.damage * SHIELD_DAMAGE_MULT);
+    const hpLost = chipDamage * SMASH_HP_PER_DAMAGE;
+    defender.hp = Math.max(0, defender.hp - hpLost);
     defender.damage = Math.min(MAX_DAMAGE, defender.damage + chipDamage);
     defender.shieldHp -= attack.damage * 2.2;
     defender.vx = attacker.facing * attack.baseKnockback * SHIELD_KNOCKBACK_MULT;
@@ -558,6 +561,8 @@ function applyHit(state, attacker, defender, attack, hitbox) {
   }
 
   // Direct hit: accumulate damage % and compute Smash-style knockback scaling
+  const hpLost = attack.damage * SMASH_HP_PER_DAMAGE;
+  defender.hp = Math.max(0, defender.hp - hpLost);
   defender.damage = Math.min(MAX_DAMAGE, defender.damage + attack.damage);
 
   const dmgRatio = defender.damage / 100;
@@ -605,7 +610,7 @@ function resolveBlastZones(state, stage) {
     const outOfBounds =
       p.x < bz.left || p.x > bz.right || p.y < bz.top || p.y > bz.bottom;
 
-    if (outOfBounds && p.state !== PLAYER_STATE.RESPAWN) {
+    if ((outOfBounds || (state.gameMode === GAME_MODE.SMASH && p.hp <= 0)) && p.state !== PLAYER_STATE.RESPAWN) {
       if (state.gameMode === GAME_MODE.HORDE) {
         // In Horde mode, falling off costs 25 HP and respawns until HP reaches 0
         p.hp = Math.max(0, p.hp - 25);
@@ -638,6 +643,7 @@ function resolveBlastZones(state, stage) {
         }
       } else {
         p.stocks -= 1;
+        p.hp = p.stocks > 0 ? p.maxHp : 0;
         p.damage = 0;
         p.vx = 0;
         p.vy = 0;

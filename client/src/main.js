@@ -364,6 +364,12 @@ btnStartLocal.addEventListener('click', () => {
   cleanupOnline();
   playType = 'local';
   activeGameMode = selectedOfflineMode;
+  if (activeGameMode === GAME_MODE.SMASH) {
+    activeCharacterIds = [selectLocalP1.value, selectLocalP2.value];
+    localState = createInitialState({ gameMode: activeGameMode });
+    openSmashArena();
+    return;
+  }
   launchAdventureEngine({
     mode: activeGameMode,
     charId: selectLocalP1.value || 'samy',
@@ -454,6 +460,13 @@ function startOnlineSession(action, roomCode = '') {
   on('room_joined', joined);
   on('room_state', renderLobby);
   function connectionEnded(reason = 'connection_lost') {
+    if (activeScreen === 'arena' && playType === 'online') {
+      stopLoop();
+      cleanupOnline();
+      document.getElementById('arena-notice').textContent = reason === 'left' ? 'Tu rival salió del duelo.' : 'Se perdió la conexión entre jugadores.';
+      btnRematch.disabled = true;
+      return;
+    }
     if (activeScreen === 'adventure' && playType === 'online') {
       cleanupOnline();
       disconnectReason = reason;
@@ -512,6 +525,10 @@ function startOnlineSession(action, roomCode = '') {
       onOpen: () => {
         if (session !== signaling) return;
         playType = 'online';
+        if (activeGameMode === GAME_MODE.SMASH) {
+          openSmashArena();
+          return;
+        }
         const myChar = activeCharacterIds[localPlayerId] || selectOnlineChar.value || 'samy';
         const peerChar = activeCharacterIds[remotePlayerId] || 'henry';
         launchAdventureEngine({
@@ -581,8 +598,20 @@ btnCreateRoom.addEventListener('click', () => startOnlineSession('create'));
 btnJoinRoom.addEventListener('click', () => startOnlineSession('join', inputRoomCode.value.trim()));
 inputServerUrl.addEventListener('change', () => { if (activeScreen === 'mpOnline') openDirectory(); });
 
+function openSmashArena() {
+  document.getElementById('arena-notice').textContent = '';
+  btnRematch.disabled = false;
+  showScreen('arena');
+  startLoop();
+}
+
 // Arena controls
 btnArenaExit.addEventListener('click', () => {
+  if (playType === 'online') {
+    playType = 'idle';
+    openDirectory();
+    return;
+  }
   cleanupOnline();
   playType = 'idle';
   showScreen('mpRoot');

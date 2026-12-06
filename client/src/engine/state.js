@@ -1,5 +1,6 @@
 import {
   DEFAULT_STOCKS,
+  SMASH_HP,
   FIGHTER_CROUCH_HEIGHT,
   FIGHTER_HEIGHT,
   FIGHTER_WIDTH,
@@ -77,7 +78,9 @@ export function createInitialState({
   const players = [];
   for (let i = 0; i < playerCount; i++) {
     const spawn = stage.spawnPoints[i % stage.spawnPoints.length];
-    players.push(createPlayerState(i, spawn, gameMode === GAME_MODE.HORDE ? 1 : stocks));
+    const player = createPlayerState(i, spawn, gameMode === GAME_MODE.HORDE ? 1 : stocks);
+    if (gameMode === GAME_MODE.SMASH) player.hp = player.maxHp = SMASH_HP;
+    players.push(player);
   }
 
   return {

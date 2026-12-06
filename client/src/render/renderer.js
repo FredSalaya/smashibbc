@@ -823,10 +823,10 @@ export class PixelRenderer {
         ctx.fillRect(x + 14, y + 34, Math.round(48 * (p.shieldHp / MAX_SHIELD_HP)), 4);
 
         const shakeX = p.state === PLAYER_STATE.HITSTUN ? (state.frame % 2 === 0 ? 1 : -1) : 0;
-        ctx.font = 'bold 18px monospace';
+        ctx.font = 'bold 12px monospace';
         ctx.textAlign = 'right';
         ctx.fillStyle = getDamageColor(p.damage);
-        ctx.fillText(`${Math.round(p.damage)}%`, x + cardW - 8 + shakeX, y + 31);
+        ctx.fillText(`${p.hp} HP`, x + cardW - 8 + shakeX, y + 31);
       }
     }
   }

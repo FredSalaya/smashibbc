@@ -45,6 +45,8 @@ export const DODGE_SPEED = 5.4;
 export const DODGE_COOLDOWN_FRAMES = 22;
 
 // Combat & KO
+export const SMASH_HP = 10000;
+export const SMASH_HP_PER_DAMAGE = 45;
 export const DEFAULT_STOCKS = 3;
 export const MAX_DAMAGE = 999;
 export const HITSTUN_KNOCKBACK_MULT = 2.6;
